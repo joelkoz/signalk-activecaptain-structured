@@ -35,7 +35,8 @@ test('listCell splits clusters at higher zoom and keeps points inside the cell',
   }
   const c = new AcClient({ userAgent: 'test', limiter: new RateLimiter(3, fastClock), fetch })
   const got = await c.listCell({ south: 38, north: 39, west: -77, east: -76 })
-  assert.deepEqual(got.map((p) => p.id).sort(), ['1', '10', '11'])
+  assert.deepEqual(got.points.map((p) => p.id).sort(), ['1', '10', '11'])
+  assert.deepEqual(got.unresolved, [])
   assert.equal(calls.length, 2)
   assert.equal(calls[1].zoomLevel, 18)
   assert.ok(calls[1].north - calls[1].south < 0.01, 'small box around the cluster')
@@ -77,4 +78,40 @@ test('a network failure is an AcNetworkError', async () => {
 test('a 200 without a record is an error, not a silent success', async () => {
   const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch: async () => json({}) })
   await assert.rejects(c.getDetail('1'), AcHttpError)
+})
+
+test('a list that is not a list is an error, never "no points"', async () => {
+  const lim = () => new RateLimiter(3, fastClock)
+  const box = { south: 0, north: 1, west: 0, east: 1 }
+  const c404 = new AcClient({ userAgent: 't', limiter: lim(), fetch: async () => new Response('', { status: 404 }) })
+  await assert.rejects(c404.listBbox(box), (e) => e instanceof AcHttpError && e.status === 404)
+  const cEmpty = new AcClient({ userAgent: 't', limiter: lim(), fetch: async () => json({}) })
+  await assert.rejects(cEmpty.listBbox(box), AcHttpError)
+  const cNull = new AcClient({ userAgent: 't', limiter: lim(), fetch: async () => json({ pointsOfInterest: null }) })
+  await assert.rejects(cNull.listBbox(box), AcHttpError)
+  const cHtml = new AcClient({ userAgent: 't', limiter: lim(), fetch: async () => new Response('<html>busy</html>', { status: 200 }) })
+  await assert.rejects(cHtml.listBbox(box), (e) => e instanceof AcHttpError && e.status === 502)
+  const cOk = new AcClient({ userAgent: 't', limiter: lim(), fetch: async () => json({ pointsOfInterest: [] }) })
+  assert.deepEqual(await cOk.listBbox(box), [])
+})
+
+test('clusters still unsplit at zoom 20 are reported, not dropped silently', async () => {
+  const fetch = async () =>
+    json({ pointsOfInterest: [entry('77', 'Marina', 38.5, -76.5, { poiCount: 2 })] })
+  const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch })
+  const got = await c.listCell({ south: 38, north: 39, west: -77, east: -76 })
+  assert.deepEqual(got.points, [])
+  assert.equal(got.unresolved.length, 1)
+  const b = got.unresolved[0]
+  assert.ok(b.south < 38.5 && b.north > 38.5 && b.west < -76.5 && b.east > -76.5)
+})
+
+test('an aborted request ends at once', async () => {
+  const ac = new AbortController()
+  const fetch = (url, init) =>
+    new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+  const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch })
+  const p = c.getDetail('1', ac.signal)
+  ac.abort(new Error('stopped'))
+  await assert.rejects(p, /stopped/)
 })

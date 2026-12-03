@@ -62,20 +62,39 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
     return out
   }, [info, fields])
 
+  const pending = useRef<(() => Promise<void>) | undefined>(undefined)
+
+  // Saves now whatever is waiting (before the template changes, so a quick
+  // switch never loses the previous template's change).
+  const flush = () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = undefined
+    const run = pending.current
+    pending.current = undefined
+    return run ? run() : Promise.resolve()
+  }
+
   const persist = (next: Set<string>) => {
     setEnabled(next)
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(async () => {
+    const forType = type
+    const keys = fields.filter((f) => next.has(f.key)).map((f) => f.key)
+    pending.current = async () => {
       try {
-        const keys = fields.filter((f) => next.has(f.key)).map((f) => f.key)
-        const s = await patchSettings((cur) => ({ ...cur, fields: { ...cur.fields, [type]: keys } }))
+        const s = await patchSettings((cur) => ({ ...cur, fields: { ...cur.fields, [forType]: keys } }))
         onSettings(s)
         setMessage('Saved. Reload Freeboard to see the new set of fields.')
         setError(undefined)
       } catch (e) {
         setError((e as Error).message)
       }
-    }, 500)
+    }
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => void flush(), 500)
+  }
+
+  const chooseType = (t: PoiType) => {
+    void flush()
+    setType(t)
   }
 
   const confirmOff = (titles: string[]) =>
@@ -132,7 +151,7 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
       <div className="fields-head">
         <label>
           Template{' '}
-          <select value={type} onChange={(e) => setType(e.target.value as PoiType)}>
+          <select value={type} onChange={(e) => chooseType(e.target.value as PoiType)}>
             {info.types.map((t) => (
               <option key={t.type} value={t.type}>
                 {t.label}

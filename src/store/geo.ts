@@ -3,7 +3,10 @@
 import type { Bbox } from '../ac/types'
 
 const EARTH_RADIUS_M = 6_371_008.8
-const M_PER_DEG_LAT = 111_320
+/** Metres per degree of latitude on the haversine sphere. */
+const M_PER_DEG_LAT = (EARTH_RADIUS_M * Math.PI) / 180
+/** The prefilter box is padded so no point within the radius falls outside it. */
+const BOX_PAD = 1.01
 
 export interface Position {
   latitude: number
@@ -27,7 +30,7 @@ export function wrapLon(lon: number): number {
 
 /** A box around a position covering `distance` metres (clamped at the poles). */
 export function bboxAround(p: Position, distance: number): Bbox {
-  const dLat = distance / M_PER_DEG_LAT
+  const dLat = (distance / M_PER_DEG_LAT) * BOX_PAD
   const south = Math.max(-90, p.latitude - dLat)
   const north = Math.min(90, p.latitude + dLat)
   const maxAbsLat = Math.max(Math.abs(south), Math.abs(north))
@@ -59,7 +62,8 @@ export function cellId(lat: number, lon: number): string {
   return `${la}_${lo}`
 }
 
-const CELL_RE = /^(-?\d{1,2})_(-?\d{1,3})$/
+/** Canonical form only (no leading zeros, no -0), so each cell has one id. */
+const CELL_RE = /^(0|-?[1-9]\d?)_(0|-?[1-9]\d{0,2})$/
 
 export function isCellId(id: unknown): id is string {
   if (typeof id !== 'string') return false
@@ -100,3 +104,45 @@ export function cellsForBbox(b: Bbox, max = 64): string[] {
   }
   return out
 }
+
+/** Does the open range [lo, hi) of a 1° cell overlap [min, max]? A cell that only touches max does not. */
+function overlaps(start: number, min: number, max: number): boolean {
+  if (min === max) return start <= min && min < start + 1
+  return start < max && start + 1 > min
+}
+
+function intersects(la: number, lo: number, area: Bbox): boolean {
+  if (!overlaps(la, area.south, area.north)) return false
+  return splitAntimeridian(area).some((b) => overlaps(lo, b.west, b.east))
+}
+
+/**
+ * The `max` cells of an area nearest a position, found by walking outward
+ * from the position's cell (so a huge area never enumerates far corners).
+ */
+export function nearestCells(area: Bbox, centre: Position, max: number): string[] {
+  const [cla, clo] = cellId(centre.latitude, centre.longitude).split('_').map(Number)
+  const found: { id: string; d: number }[] = []
+  for (let r = 0; r <= 180 && found.length < max; r++) {
+    const ring: { id: string; d: number }[] = []
+    for (let dla = -r; dla <= r; dla++) {
+      for (let dlo = -r; dlo <= r; dlo++) {
+        if (Math.max(Math.abs(dla), Math.abs(dlo)) !== r) continue
+        const la = cla + dla
+        if (la < -90 || la > 89) continue
+        const lo = Math.floor(wrapLon(clo + dlo))
+        if (!intersects(la, lo, area)) continue
+        const id = `${la}_${lo}`
+        if (found.some((f) => f.id === id) || ring.some((f) => f.id === id)) continue
+        ring.push({ id, d: haversine(centre.latitude, centre.longitude, la + 0.5, lo + 0.5) })
+      }
+    }
+    ring.sort((a, b) => a.d - b.d)
+    found.push(...ring)
+  }
+  return found
+    .sort((a, b) => a.d - b.d)
+    .slice(0, max)
+    .map((f) => f.id)
+}
+

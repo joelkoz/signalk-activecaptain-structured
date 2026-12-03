@@ -22,6 +22,9 @@ function fakeAc(records) {
       if (this.offline) throw new AcNetworkError('fetch failed')
       this.requests++
       this.lists.push(b)
+      return { points: this.listPoints(b), unresolved: [] }
+    },
+    listPoints(b) {
       const out = []
       for (const [id, r] of world) {
         const { latitude: lat, longitude: lon } = r.pointOfInterest.mapLocation
@@ -202,5 +205,41 @@ test('status reports store, queue, backend and the old plugin', () => {
   assert.equal(s.online, true)
   assert.equal(s.oldPluginEnabled, true)
   assert.equal(s.byType.Lock, 0)
+  svc.store.close()
+})
+
+test('pre-fetched points far from any viewed area send no deltas', async () => {
+  const far = rec.simple(66, 'Marina', 10.5, 20.5)
+  const { svc, deltas } = makeService([rec.marina(), far], { cells: ['10_20'] })
+  svc.start()
+  await until(() => svc.status().complete === 1)
+  await new Promise((r) => setTimeout(r, 1100))
+  assert.deepEqual(deltas, [], 'nobody is looking at cell 10_20')
+  svc.listWaypoints(HERE)
+  await until(() => deltas.some((d) => d.path.endsWith('ac-900001')))
+  await svc.stop()
+})
+
+test('stop() returns promptly even during a long backoff', async () => {
+  const { svc } = makeService([rec.marina()])
+  svc.limiter.penalize()
+  for (let i = 0; i < 8; i++) svc.limiter.penalize()
+  svc.start()
+  svc.listWaypoints(HERE)
+  await new Promise((r) => setTimeout(r, 50))
+  const t0 = Date.now()
+  await svc.stop()
+  assert.ok(Date.now() - t0 < 1000, `stopped in ${Date.now() - t0} ms`)
+})
+
+test('moving the view drops P1 work elsewhere unless its cell is selected', () => {
+  const { svc } = makeService([], { cells: ['10_20'] })
+  const q = svc.engine.queue
+  q.add({ kind: 'detail', acId: '1', cell: '10_20', priority: 1, lat: 10.5, lon: 20.5 })
+  q.add({ kind: 'detail', acId: '2', cell: '30_20', priority: 1, lat: 30.5, lon: 20.5 })
+  svc.engine.viewed({ west: -77, south: 38, east: -76, north: 39 }, { latitude: 38.5, longitude: -76.5 })
+  assert.ok(q.has('detail:1'))
+  assert.ok(!q.has('detail:2'))
+  assert.deepEqual(q.depthByPriority().slice(0, 3), [0, 1, 1], 'selected cell work now P2; new view list at P1')
   svc.store.close()
 })

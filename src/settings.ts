@@ -47,8 +47,12 @@ function num(v: unknown, name: string, min: number, max: number): number | strin
   return v
 }
 
-/** Validates a full settings document. Unknown keys are rejected. */
-export function validateSettings(input: unknown): Validation {
+/**
+ * Validates a settings document. Keys it leaves out keep their value in
+ * `base` (the current settings), so a partial update changes only what it
+ * names. Unknown keys are rejected.
+ */
+export function validateSettings(input: unknown, base: Settings = defaultSettings()): Validation {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: 'settings must be an object' }
   }
@@ -56,8 +60,7 @@ export function validateSettings(input: unknown): Validation {
   for (const k of Object.keys(o)) {
     if (!KEYS.has(k)) return { ok: false, error: `unknown setting: ${k}` }
   }
-  const d = defaultSettings()
-  const out: Settings = { ...d, fields: {} }
+  const out: Settings = { ...base, servedTypes: [...base.servedTypes], fields: { ...base.fields }, cells: [...base.cells] }
 
   if ('servedTypes' in o) {
     if (!Array.isArray(o.servedTypes) || !o.servedTypes.every(isPoiType)) {
@@ -68,6 +71,7 @@ export function validateSettings(input: unknown): Validation {
   if ('fields' in o) {
     const f = o.fields
     if (!f || typeof f !== 'object' || Array.isArray(f)) return { ok: false, error: 'fields must be an object' }
+    out.fields = {}
     for (const [t, keys] of Object.entries(f as Record<string, unknown>)) {
       if (!isPoiType(t)) return { ok: false, error: `fields: unknown POI type ${t}` }
       if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) {

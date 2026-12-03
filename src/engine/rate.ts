@@ -11,12 +11,28 @@ const BACKOFF_MAX_MS = 5 * 60_000
 
 export interface Clock {
   now(): number
-  sleep(ms: number): Promise<void>
+  sleep(ms: number, signal?: AbortSignal): Promise<void>
+}
+
+/** A sleep that an abort signal ends early (rejecting with the reason). */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(t)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export const realClock: Clock = {
   now: () => Date.now(),
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+  sleep
 }
 
 export function clampRate(r: unknown): number {
@@ -55,10 +71,11 @@ export class RateLimiter {
    * order, each at least 1/rate seconds after the previous one (plus any
    * backoff).
    */
-  acquire(): Promise<void> {
+  acquire(signal?: AbortSignal): Promise<void> {
     const turn = this.chain.then(async () => {
+      signal?.throwIfAborted()
       const wait = this.nextAt - this.clock.now()
-      if (wait > 0) await this.clock.sleep(wait)
+      if (wait > 0) await this.clock.sleep(wait, signal)
       this.nextAt = this.clock.now() + 1000 / this.rate + this.backoffMs
     })
     this.chain = turn.catch(() => undefined)

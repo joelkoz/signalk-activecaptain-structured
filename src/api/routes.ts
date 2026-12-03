@@ -63,7 +63,7 @@ export function registerRoutes(
   rw.put(
     '/api/settings',
     withService((svc, req, res) => {
-      const v = validateSettings(req.body)
+      const v = validateSettings(req.body, svc.getSettings())
       if (!v.ok) return fail(res, 400, v.error)
       svc.updateSettings(v.value)
       res.json({ settings: svc.getSettings() })

@@ -100,12 +100,12 @@ test('indexCell: new, changed and removed ids', () => {
   const cell = '38_-77'
   const p = (id, name, rating = 4, reviews = 2) => ({ id, poiType: 'Marina', name, lat: 38.5, lon: -76.5, rating, reviewCount: reviews })
   let r = s.indexCell(cell, [p('1', 'A'), p('2', 'B')], 10)
-  assert.deepEqual(r, { needDetail: ['1', '2'], changed: [], removed: [] })
+  assert.deepEqual(r, { needDetail: ['1', '2'], changed: [], removed: [], kept: 0 })
   // 1 completes
   s.saveComplete(normalize(rec.simple(1, 'Marina', 38.5, -76.5, 'A')), rec.simple(1, 'Marina', 38.5, -76.5, 'A'), 20)
   // relist: 1's review count changed, 2 still incomplete, 3 new
   r = s.indexCell(cell, [p('1', 'A', 4, 3), p('2', 'B'), p('3', 'C')], 30)
-  assert.deepEqual(r, { needDetail: ['2', '3'], changed: ['1'], removed: [] })
+  assert.deepEqual(r, { needDetail: ['2', '3'], changed: ['1'], removed: [], kept: 0 })
   assert.equal(s.getState('1').stale, 1)
   // relist without 1: removed (it was complete)
   r = s.indexCell(cell, [p('2', 'B'), p('3', 'C')], 40)
@@ -190,4 +190,120 @@ test('geo: cells, boxes and the antimeridian', () => {
   const b = geo.bboxAround({ latitude: 0, longitude: 179.99 }, 2000)
   assert.ok(b.west > b.east, 'wraps')
   assert.equal(Math.round(geo.haversine(0, 0, 0, 1)), 111195)
+})
+
+test('a suspicious list never deletes stored points', () => {
+  const s = new Store({ path: ':memory:' })
+  const cell = '10_20'
+  const listed = []
+  for (let i = 1; i <= 30; i++) {
+    const raw = rec.simple(i, 'Marina', 10.5, 20.5)
+    s.saveComplete(normalize(raw), raw, 1)
+    listed.push({ id: String(i), poiType: 'Marina', name: `Marina ${i}`, lat: 10.5, lon: 20.5, rating: 3, reviewCount: 1 })
+  }
+  s.indexCell(cell, listed, 1)
+  // empty list: keep everything
+  let r = s.indexCell(cell, [], 2)
+  assert.deepEqual(r.removed, [])
+  assert.equal(r.kept, 30)
+  assert.match(s.getCell(cell).lastError, /kept/)
+  // over half missing: keep
+  r = s.indexCell(cell, listed.slice(0, 10), 3)
+  assert.deepEqual(r.removed, [])
+  assert.equal(s.counts().complete, 30)
+  // a few missing: those go
+  r = s.indexCell(cell, listed.slice(0, 27), 4)
+  assert.deepEqual(r.removed.sort(), ['28', '29', '30'])
+  assert.equal(s.getCell(cell).lastError, null)
+  s.close()
+})
+
+test('points inside an unresolved cluster box are kept', () => {
+  const s = new Store({ path: ':memory:' })
+  const cell = '10_20'
+  for (const [id, lat] of [[1, 10.5], [2, 10.9]]) {
+    const raw = rec.simple(id, 'Marina', lat, 20.5)
+    s.saveComplete(normalize(raw), raw, 1)
+  }
+  const keep = (lat) => lat > 10.8
+  const r = s.indexCell(cell, [], 2, keep)
+  // empty list → suspicious anyway; now with one listed:
+  const r2 = s.indexCell(cell, [{ id: '3', poiType: 'Marina', name: 'n', lat: 10.1, lon: 20.1, rating: 0, reviewCount: 0 }], 3, keep)
+  assert.deepEqual(r2.removed, ['1'])
+  assert.ok(s.getState('2'), 'kept inside the cluster box')
+  void r
+  s.close()
+})
+
+test('a complete point listed under another cell is re-homed, not refetched', () => {
+  const s = new Store({ path: ':memory:' })
+  const raw = rec.simple(5, 'Marina', 10.999, 20.5) // detail says cell 10_20
+  s.saveComplete(normalize(raw), raw, 1)
+  const listed = [{ id: '5', poiType: 'Marina', name: 'Marina 5', lat: 11.0001, lon: 20.5, rating: 3, reviewCount: 1 }]
+  let r = s.indexCell('11_20', listed, 2)
+  assert.deepEqual(r.needDetail, [])
+  assert.equal(s.getState('5').cell, '11_20')
+  // a refetch keeps the listed cell
+  s.saveComplete(normalize(raw), raw, 3)
+  assert.equal(s.getState('5').cell, '11_20')
+  r = s.indexCell('11_20', listed, 4)
+  assert.deepEqual(r.needDetail, [])
+  assert.deepEqual(r.changed, [])
+  s.close()
+})
+
+test('evict reaches unselected points behind many unserved selected ones', () => {
+  const s = new Store({ path: ':memory:' })
+  let id = 1
+  for (let i = 0; i < 2100; i++, id++) {
+    const raw = rec.simple(id, 'Marina', 10.5, 20.5)
+    s.saveComplete(normalize(raw), raw, 1)
+  }
+  const outside = []
+  for (let i = 0; i < 300; i++, id++) {
+    const raw = rec.simple(id, 'Marina', 30.5, 20.5)
+    raw.pointOfInterest.notes = [{ field: 'PoiNotes', value: 'y'.repeat(3000) + id }]
+    s.saveComplete(normalize(raw), raw, 1)
+    outside.push(String(id))
+  }
+  s.markServed(outside, 10_000_000)
+  const evicted = s.evict(1, new Set(['10_20']))
+  assert.equal(evicted.length, 300)
+  assert.equal(s.counts().complete, 2100)
+  s.close()
+})
+
+for (const backend of ['rtree', 'index']) {
+  test(`edge cases agree on the ${backend} backend`, () => {
+    const s = new Store({ path: ':memory:', forceBackend: backend === 'index' ? 'index' : undefined })
+    const pts = [[1, 38.123456789, -76.987654321], [2, 38.0, -77.0], [3, 0.8993, 0]]
+    for (const [i, lat, lon] of pts) {
+      const raw = rec.simple(i, 'Marina', lat, lon)
+      s.saveComplete(normalize(raw), raw, 1)
+    }
+    const ids = (q) => s.query({ ...q, types: ['Marina'] }).map((r) => r.acId)
+    // a bbox whose corner is exactly a point
+    assert.deepEqual(ids({ bbox: { west: -76.987654321, south: 38.123456789, east: -76, north: 39 } }), ['1'])
+    assert.deepEqual(ids({ bbox: { west: -77, south: 38, east: -76.99, north: 38.01 } }), ['2'])
+    // a point just inside the radius, due north
+    const d = Math.ceil(require('../plugin/store/geo').haversine(0, 0, 0.8993, 0))
+    assert.deepEqual(ids({ position: { latitude: 0, longitude: 0 }, distance: d }), ['3'])
+    s.close()
+  })
+}
+
+test('cell ids: one canonical form; nearest cells walk outward', () => {
+  for (const bad of ['-0_5', '05_010', '0_-0', '1_+2']) assert.ok(!geo.isCellId(bad), bad)
+  assert.ok(geo.isCellId('0_5'))
+  assert.ok(geo.isCellId('-1_-180'))
+  const near = geo.nearestCells({ west: -180, south: -90, east: 180, north: 90 }, { latitude: 25.5, longitude: -80.5 }, 9)
+  assert.equal(near.length, 9)
+  assert.equal(near[0], '25_-81')
+  for (const c of near) {
+    const [la, lo] = c.split('_').map(Number)
+    assert.ok(Math.abs(la - 25) <= 1 && Math.abs(lo + 81) <= 1, c)
+  }
+  // across the antimeridian
+  const am = geo.nearestCells({ west: 179, south: 0, east: -179, north: 1 }, { latitude: 0.5, longitude: 180 }, 9)
+  assert.deepEqual(am.sort(), ['0_-180', '0_179'])
 })

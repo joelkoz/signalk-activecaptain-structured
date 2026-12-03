@@ -1,6 +1,6 @@
 // The curatable ActiveCaptain fields, in display order.
 //
-// This table must match docs/field-catalogue.md (test/fields.test.js checks
+// This table must match docs/field-catalogue.md (test/mapping.test.js checks
 // key, source, kind, unit category and per-template defaults). Root members
 // (name, description, type, position) and excluded fields are handled in
 // mapping.ts and are not listed here.

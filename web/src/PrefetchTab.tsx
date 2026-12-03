@@ -50,6 +50,10 @@ function cellsInView(b: L.LatLngBounds): string[] {
   return out
 }
 
+function escapeHtml(t: string): string {
+  return t.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+}
+
 function progress(c: CellState | undefined): number {
   if (!c || !c.indexed) return 0
   return c.complete / c.indexed
@@ -213,7 +217,7 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
       const lines = [`<b>${cellLabel(id)}</b>`]
       if (c?.listedAt) lines.push(`${formatCount(c.complete)} of ${formatCount(c.indexed)} points fetched`, `Listed ${formatAge(c.listedAt)}`)
       else lines.push(sel ? 'Waiting to be listed' : 'Not fetched yet')
-      if (c?.error) lines.push(`<span style="color:#c62828">${c.error}</span>`)
+      if (c?.error) lines.push(`<span style="color:#c62828">${escapeHtml(c.error)}</span>`)
       lines.push(sel ? 'Selected for pre-fetch' : writable ? 'Click to select' : '')
       rect.bindTooltip(lines.filter(Boolean).join('<br>'), { sticky: true })
       if (writable) {
@@ -244,6 +248,7 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
 
   const saveNumber = async (key: 'ratePerSecond' | 'maxAgeDays' | 'diskCapMB', raw: string, min: number, max: number) => {
     const v = Number(raw)
+    if (v === settings[key]) return
     if (!Number.isFinite(v) || v < min || v > max) {
       setMessage(`Enter a value between ${min} and ${max}.`)
       return

@@ -17,6 +17,8 @@ import { bboxAround, bboxCentre, cellId, haversine, splitAntimeridian, type Posi
 export type Backend = 'rtree' | 'index'
 
 const SCHEMA_VERSION = '1'
+/** Degrees added around an R*Tree prefilter box (float32 rounding). */
+const EPS = 1e-4
 
 export interface StoreOptions {
   /** Database file path, or ':memory:'. */
@@ -57,6 +59,8 @@ export interface IndexResult {
   changed: string[]
   /** Complete ids gone from the list (deleted locally). */
   removed: string[]
+  /** Points kept although the list did not return them (suspicious list). */
+  kept: number
 }
 
 const RTREE_DDL =
@@ -111,6 +115,7 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS poi_cell ON poi(cell);
       CREATE INDEX IF NOT EXISTS poi_geo ON poi(lat, lon);
+      CREATE INDEX IF NOT EXISTS poi_state_type ON poi(state, poi_type);
       CREATE TABLE IF NOT EXISTS cell (
         cell_id TEXT PRIMARY KEY,
         listed_at INTEGER,
@@ -205,57 +210,78 @@ export class Store {
   /**
    * Records a successful cell list: indexes new ids, flags changed ones,
    * deletes ids the list no longer returns.
+   *
+   * Deletion is guarded, because a bad answer must never wipe stored data:
+   * points inside `keep` (unsplit clusters) are kept, and nothing is deleted
+   * when an empty list, or one missing over half of the cell's complete
+   * points (more than 10), comes back. `kept` reports that.
    */
-  indexCell(id: string, listed: readonly (ListedPoi & { poiType: PoiType })[], now: number): IndexResult {
+  indexCell(
+    id: string,
+    listed: readonly (ListedPoi & { poiType: PoiType })[],
+    now: number,
+    keep?: (lat: number, lon: number) => boolean
+  ): IndexResult {
     return this.tx(() => {
-      const existing = new Map<string, { state: string; sig: string | null; stale: number }>()
-      for (const r of this.stmt('SELECT ac_id, state, list_sig, stale FROM poi WHERE cell = ?').all(id) as {
-        ac_id: string
-        state: string
-        list_sig: string | null
-        stale: number
-      }[]) {
-        existing.set(r.ac_id, { state: r.state, sig: r.list_sig, stale: r.stale })
+      type Row = { ac_id: string; state: string; list_sig: string | null; stale: number; lat: number; lon: number; cell: string }
+      const existing = new Map<string, Row>()
+      for (const r of this.stmt(
+        'SELECT ac_id, state, list_sig, stale, lat, lon, cell FROM poi WHERE cell = ?'
+      ).all(id) as Row[]) {
+        existing.set(r.ac_id, r)
       }
-      const result: IndexResult = { needDetail: [], changed: [], removed: [] }
+      const byId = this.stmt('SELECT ac_id, state, list_sig, stale, lat, lon, cell FROM poi WHERE ac_id = ?')
+      const result: IndexResult = { needDetail: [], changed: [], removed: [], kept: 0 }
       const listedIds = new Set<string>()
       for (const p of listed) {
         listedIds.add(p.id)
         const sig = listSig(p)
-        const cur = existing.get(p.id)
+        // A point stored under another cell (its detail position, or it
+        // moved) is the same point: re-home it here, don't refetch it.
+        const cur = existing.get(p.id) ?? (byId.get(p.id) as Row | undefined)
         if (!cur) {
           this.stmt(
             `INSERT INTO poi (ac_id, poi_type, name, lat, lon, cell, list_sig, state)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed')
-             ON CONFLICT(ac_id) DO UPDATE SET cell = excluded.cell, list_sig = excluded.list_sig`
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed')`
           ).run(p.id, p.poiType, p.name, p.lat, p.lon, id, sig)
           result.needDetail.push(p.id)
           continue
         }
+        if (cur.cell !== id) this.stmt('UPDATE poi SET cell = ? WHERE ac_id = ?').run(id, p.id)
         if (cur.state !== 'complete') {
           result.needDetail.push(p.id)
-          if (cur.sig !== sig) this.stmt('UPDATE poi SET list_sig = ? WHERE ac_id = ?').run(sig, p.id)
+          if (cur.list_sig !== sig) this.stmt('UPDATE poi SET list_sig = ? WHERE ac_id = ?').run(sig, p.id)
           continue
         }
-        if (cur.sig === null) {
+        if (cur.list_sig === null) {
           // Completed before it was ever listed (a P0 fetch): nothing changed.
           this.stmt('UPDATE poi SET list_sig = ? WHERE ac_id = ?').run(sig, p.id)
           continue
         }
-        if (cur.sig !== sig || cur.stale) {
+        if (cur.list_sig !== sig || cur.stale) {
           this.stmt('UPDATE poi SET list_sig = ?, stale = 1 WHERE ac_id = ?').run(sig, p.id)
           result.changed.push(p.id)
         }
       }
-      for (const [acId, cur] of existing) {
-        if (listedIds.has(acId)) continue
-        this.deletePoiTx(acId)
-        if (cur.state === 'complete') result.removed.push(acId)
+      const missing = [...existing.values()].filter((r) => !listedIds.has(r.ac_id) && !keep?.(r.lat, r.lon))
+      const completeHere = [...existing.values()].filter((r) => r.state === 'complete').length
+      const missingComplete = missing.filter((r) => r.state === 'complete').length
+      const suspicious =
+        listed.length === 0
+          ? completeHere > 0
+          : missingComplete > 10 && missingComplete > completeHere / 2
+      if (suspicious) {
+        result.kept = missing.length
+      } else {
+        for (const r of missing) {
+          this.deletePoiTx(r.ac_id)
+          if (r.state === 'complete') result.removed.push(r.ac_id)
+        }
       }
       this.stmt(
-        `INSERT INTO cell (cell_id, listed_at, last_error) VALUES (?, ?, NULL)
-         ON CONFLICT(cell_id) DO UPDATE SET listed_at = excluded.listed_at, last_error = NULL`
-      ).run(id, now)
+        `INSERT INTO cell (cell_id, listed_at, last_error) VALUES (?, ?, ?)
+         ON CONFLICT(cell_id) DO UPDATE SET listed_at = excluded.listed_at, last_error = excluded.last_error`
+      ).run(id, now, suspicious ? `list was missing ${missing.length} stored points; kept them` : null)
       return result
     })
   }
@@ -264,6 +290,8 @@ export class Store {
 
   saveComplete(n: NormalizedPoi, raw: AcDetail, fetchedAt: number): void {
     const blob = gzipSync(JSON.stringify(raw))
+    // A new row gets the cell of its position; an existing row keeps the cell
+    // it was listed in, so the next list of that cell finds it.
     const cell = cellId(n.lat, n.lon)
     const modified = typeof n.values.lastModified === 'string' ? n.values.lastModified : null
     this.tx(() => {
@@ -272,7 +300,7 @@ export class Store {
          VALUES (?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
          ON CONFLICT(ac_id) DO UPDATE SET
            poi_type = excluded.poi_type, name = excluded.name, lat = excluded.lat, lon = excluded.lon,
-           cell = excluded.cell, state = 'complete', stale = 0, raw = excluded.raw,
+           state = 'complete', stale = 0, raw = excluded.raw,
            ac_modified = excluded.ac_modified, fetched_at = excluded.fetched_at`
       ).run(n.id, n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
       if (this.backend === 'rtree') {
@@ -351,12 +379,17 @@ export class Store {
     ).map((r) => ({ acId: r.ac_id, poiType: r.poi_type, lat: r.lat, lon: r.lon, state: r.state }))
   }
 
-  /** Mark points as served now (for least-recently-served eviction). */
+  /**
+   * Mark points as served now (for least-recently-served eviction). Rows
+   * marked within the last hour are left alone, to spare SD-card writes.
+   */
   markServed(acIds: readonly string[], now: number): void {
     if (!acIds.length) return
     this.tx(() => {
-      const s = this.stmt('UPDATE poi SET last_served_at = ? WHERE ac_id = ?')
-      for (const id of acIds) s.run(now, id)
+      const s = this.stmt(
+        'UPDATE poi SET last_served_at = ? WHERE ac_id = ? AND COALESCE(last_served_at, 0) < ?'
+      )
+      for (const id of acIds) s.run(now, id, now - 3_600_000)
     })
   }
 
@@ -367,16 +400,24 @@ export class Store {
     const typeList = types.map(() => '?').join(',')
     const out: StoredPoi[] = []
     for (const b of boxes) {
+      // The R*Tree stores float32 boxes, rounded outward: use it only as an
+      // overlap prefilter, then apply the same exact test as the index backend.
       const sql =
         this.backend === 'rtree'
           ? `SELECT p.ac_id, p.poi_type, p.lat, p.lon, p.fetched_at FROM poi_rtree r
              JOIN poi p ON p.rid = r.id
-             WHERE r.min_lon >= ? AND r.max_lon <= ? AND r.min_lat >= ? AND r.max_lat <= ?
+             WHERE r.max_lon >= ? AND r.min_lon <= ? AND r.max_lat >= ? AND r.min_lat <= ?
+               AND p.lon >= ? AND p.lon <= ? AND p.lat >= ? AND p.lat <= ?
                AND p.state = 'complete' AND p.poi_type IN (${typeList})`
           : `SELECT ac_id, poi_type, lat, lon, fetched_at FROM poi
              WHERE lon >= ? AND lon <= ? AND lat >= ? AND lat <= ?
                AND state = 'complete' AND poi_type IN (${typeList})`
-      const rows = this.stmt(sql).all(b.west, b.east, b.south, b.north, ...types) as {
+      const exact = [b.west, b.east, b.south, b.north]
+      const params =
+        this.backend === 'rtree'
+          ? [b.west - EPS, b.east + EPS, b.south - EPS, b.north + EPS, ...exact]
+          : exact
+      const rows = this.stmt(sql).all(...params, ...types) as {
         ac_id: string
         poi_type: PoiType
         lat: number
@@ -470,11 +511,11 @@ export class Store {
     const evicted: string[] = []
     let guard = 0
     while (this.usedBytes() > capBytes && guard++ < 1000) {
-      const rows = this.stmt(
-        `SELECT ac_id, cell FROM poi WHERE state = 'complete'
-         ORDER BY COALESCE(last_served_at, 0), fetched_at LIMIT 2000`
-      ).all() as { ac_id: string; cell: string }[]
-      const victims = rows.filter((r) => !selectedCells.has(r.cell)).slice(0, 500)
+      const victims = this.stmt(
+        `SELECT ac_id FROM poi WHERE state = 'complete'
+           AND cell NOT IN (SELECT value FROM json_each(?))
+         ORDER BY COALESCE(last_served_at, 0), fetched_at LIMIT 500`
+      ).all(JSON.stringify([...selectedCells])) as { ac_id: string }[]
       if (!victims.length) break
       this.tx(() => {
         for (const v of victims) this.deletePoiTx(v.ac_id)

@@ -140,7 +140,9 @@ Rules:
 - A rating is absent when there are no reviews.
 - `isFree` flags: ActiveCaptain defaults them to `false`, so only `true` is
   served.
-- Websites without a scheme get `https://`.
+- Websites: `http(s)://` links are kept, a bare host gets `https://`, and any
+  other scheme (`javascript:`, `mailto:`) is dropped. The value is
+  community-edited.
 - Prices → `number` plus the currency (`dockCurrency`, ISO code; `UNK` →
   absent), pricing option and price date fields.
 - Section notes → one text field per section (`fuelNotes`, …), entries joined
@@ -182,10 +184,13 @@ rtree(…)` inside a try/catch.
 
 | Table | Contents |
 |---|---|
-| `poi` | `ac_id` PK, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` |
+| `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
 | `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
-| `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner), `selected`, `listed_at`, counts (`indexed`, `complete`), `last_error` |
-| `meta` | schema version, last ActiveCaptain contact, online state |
+| `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner, one canonical form), `listed_at`, `last_error`. Counts are computed from `poi`; the selection lives in settings |
+| `meta` | schema version, store backend |
+
+A point keeps the cell it was listed in, even when its detail position lies
+in the next cell, so the next list of that cell finds it.
 
 Only `complete` rows are ever served (decision: complete or absent).
 
@@ -198,7 +203,7 @@ One queue, one worker, ordered by priority then distance:
 | P0 | detail for one id | `getResource` for an `ac-` id not yet complete (a route or destination waypoint) |
 | P1 | list a cell, then details nearest-first | a viewed area (FSK area query) |
 | P2 | list a cell, then details | selected pre-fetch cells, cell by cell |
-| P3 | refresh | change-detected and over-age points (§5.5) |
+| P3 | refresh | change-detected and over-age points (§5.6) |
 
 - A **list** call covers one 1° cell (the same grid as pre-fetch), so viewed
   areas and pre-fetch share one index and one freshness record per cell. A
@@ -221,9 +226,16 @@ emits the projected waypoint as a v2 delta, the same shape the server's
 resources API emits:
 `app.handleMessage(pluginId, {updates:[{values:[{path:'resources.waypoints.ac-<id>', value}]}]}, SKVersion.v2)`.
 Deltas are coalesced (up to 1 s or 50 values per message). A deleted POI emits
-`value: null`. Freeboard-SK (since SignalK/freeboard-sk#1442) merges these one id at a time, so points pop
-in without a refetch. **Build check:** confirm a provider plugin's delta
-reaches FSK's `applyWaypointDeltas` exactly as the API's own does.
+`value: null`. Freeboard-SK (since SignalK/freeboard-sk#1442) merges these one
+id at a time, so points pop in without a refetch (verified end to end).
+
+A delta goes out only for a point inside an area a client asked about in the
+last 2 hours (the area log below): nobody else can be showing it. This also
+matters because the server's plugin wrapper around `handleMessage` drops the
+third (`skVersion`) argument on current servers, so plugin deltas take the v1
+path and their values are stored in the v1 full data model, which is never
+pruned. Limiting deltas to viewed areas keeps that small; a one-line server
+fix (forward `skVersion` in the wrapper) removes it.
 
 **Serve switches apply live.** The plugin keeps a log of the areas it answered
 in the last 2 hours. Switching a type off emits `value: null` for that type's
@@ -237,11 +249,22 @@ app says "Reload Freeboard to see the new fields" and no deltas are sent.
 - Token bucket, default **1 request/s**, user-settable in the web app between
   0.2 and 3/s (hard cap). 429 or 5xx → back off (2 s doubling to 5 min),
   resume at the configured rate after a success.
-- **Offline detection:** a network failure marks the engine offline; it probes
-  once a minute with a cheap list call. Offline, everything is served from the
-  store and the queue waits.
+- **Offline detection:** a network failure marks the engine offline. Once a
+  minute it retries the most urgent queued item; its success means online
+  again. Offline, everything is served from the store, and P0 callers are
+  answered at once (not found) instead of waiting.
+- **Stop:** plugin stop aborts the rate-limit or offline wait and any request
+  in flight, so a stop never waits out a backoff.
 
-### 5.5 Refresh (decided: change detection + max age)
+### 5.5 List safety
+
+A list that is not a list (404, no `pointsOfInterest`, non-JSON) is an error,
+never "no points". A list that comes back empty while the cell has complete
+points, or that is missing over half of them (more than 10), deletes nothing;
+the cell records the error. Points inside a cluster that could not be split
+(§3) are not deleted either.
+
+### 5.6 Refresh (decided: change detection + max age)
 
 - Every cell list compares each id's `list_sig` with the stored one; a change
   (name, rating or review count) queues the point at P3.
@@ -252,7 +275,7 @@ app says "Reload Freeboard to see the new fields" and no deltas are sent.
   points at P2.
 - A refreshing point keeps serving its old copy until the new one is complete.
 
-### 5.6 Disk cap (proposal, v1 extra)
+### 5.7 Disk cap
 
 Default cap 500 MB. Over the cap, evict complete points that are **not** in a
 selected cell, least recently served first. Web app shows store size and
@@ -299,6 +322,7 @@ waiting on the network.
 | `position` + `distance` | points within `distance` metres of `position` (same semantics as the built-in provider's `passFilter`), R*Tree prefilter; also enqueues P1 work for the cells it touches |
 | `bbox` | points inside it (antimeridian-crossing boxes split in two); enqueues P1 |
 | either, plus `limit` | nearest-first to `position` (or the bbox centre), cut at `limit` |
+| any geo query | at most 2,000 points, nearest the centre first (projection runs on the event loop) |
 | no geo (with or without `limit`) | rejects with "positioned query required". Freeboard probes with `limit=N+1` and treats a rejection as a large source, so it then queries by area, which is what tells the engine where to fetch. Answering the probe from a store that is still small would make Freeboard load the source once and never query by area. The server drops a rejecting provider from merged lists. |
 | any other param (`zoom`, `href`, future `q`) | ignored |
 
@@ -326,10 +350,10 @@ curation or serve switches change.
 A proposed Freeboard-SK helper route would push a property query to providers
 in-process through `app.resourcesApi.listResources`. v1
 keeps that door open without building it: the store's projection and filter
-code is one module (`src/store/query.ts`) that already evaluates conditions in
-the `resources.setFilter` grammar against projected waypoints (used by tests
-today), and unknown params are ignored rather than rejected. Adding a `q`
-param later is a small change to §6.2.
+and filter work is confined to `Service.listWaypoints` (candidates from the
+store, then projection), and unknown params are ignored rather than rejected.
+Adding a `q` param later (evaluating `resources.setFilter` conditions on the
+projected bag) is a change to §6.2 and that one method.
 
 ## 7. Settings and private API
 
@@ -348,6 +372,9 @@ param later is a small change to §6.2.
 }
 ```
 
+`PUT /settings` merges onto the current settings: keys a request leaves out
+keep their value (`fields` is replaced as a whole when sent).
+
 Server-wide by design: a type switched off is neither fetched nor served, for
 every device.
 
@@ -358,7 +385,7 @@ every device.
 | `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type, old-plugin warning |
 | `GET /settings` · `PUT /settings` | `readonly` · `readwrite` | the §7.1 document (validated; unknown keys rejected) |
 | `GET /cells?bbox=…` | `readonly` | cells in view with state, counts, age, progress |
-| `POST /cells/:id/refresh` | `readwrite` | §5.5 Refresh now |
+| `POST /cells/:id/refresh` | `readwrite` | §5.6 Refresh now |
 | `GET /fields` | `readonly` | the field catalogue (keys, titles, kinds, per-type presence and defaults) |
 | `DELETE /store/viewed` | `readwrite` | Clear viewed-only data |
 
@@ -481,8 +508,9 @@ list and one detail call) that CI does not run.
 8. Old plugin enabled alongside: banners show.
 9. Read-only user: status visible, switches disabled, writes 403.
 
-**Platform (CI):** open the store and create the R*Tree table on Node 24,
-linux x64 and arm64.
+**Platform (CI):** the shared Signal K `plugin-ci` workflow runs the suite on
+Node 24 on Linux x64, macOS arm64 and Windows (the store tests create the
+R*Tree table there). Linux arm64 was checked by hand (Docker, 2026-12-03).
 
 ## 14. Repository and publishing
 
@@ -497,7 +525,7 @@ linux x64 and arm64.
 
 - **Fill:** viewed areas *and* selected pre-fetch cells (§5.2).
 - **v1 extras:** fetch-rate control (§5.4) and the disk cap with "Clear
-  viewed-only data" (§5.6). No panel "Fetch this view now"; panel search
+  viewed-only data" (§5.7). No panel "Fetch this view now"; panel search
   deferred to SignalK/freeboard-sk#1429 / the query proxy.
 - **Live updates:** serve switches live, curation on reload (§5.3).
 - **Template picker:** emit `userCreatable: false` (§4.1) and propose it.
@@ -514,3 +542,8 @@ linux x64 and arm64.
   SignalK/signalk-server#3407.
 - Freeboard-SK: hide templates with `userCreatable: false` from the waypoint
   template picker.
+- Signal K server: forward the third (`skVersion`) argument in the plugin
+  `handleMessage` wrapper, so plugin v2 deltas stay out of the v1 data model
+  (§5.3).
+- Freeboard-SK: show `format: "date-time"` fields as local dates in waypoint
+  details (they show as raw ISO strings today).

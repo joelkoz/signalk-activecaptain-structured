@@ -163,3 +163,13 @@ test('fields.ts matches docs/field-catalogue.md', () => {
     assert.deepEqual(r.types, [...f.types].sort(), `${f.key} types`)
   }
 })
+
+test('websites: only http(s), never another scheme', () => {
+  const r = rec.marina()
+  r.contact.website = 'javascript:alert(1)'
+  assert.ok(!('website' in m.normalize(r).values))
+  r.contact.website = 'HTTP://example.org/x'
+  assert.equal(m.normalize(r).values.website, 'HTTP://example.org/x')
+  r.contact.website = 'mailto:a@b.c'
+  assert.ok(!('website' in m.normalize(r).values))
+})

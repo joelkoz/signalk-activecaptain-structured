@@ -122,3 +122,27 @@ test('settings: load/save round trip; a broken file yields defaults with a warni
   assert.equal(warnings.length, 1)
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('settings: a partial update keeps what it does not name', () => {
+  const base = { ...defaultSettings(), cells: ['1_2'], ratePerSecond: 2, fields: { Marina: ['rating'] } }
+  const v = validateSettings({ servedTypes: ['Marina'] }, base)
+  assert.equal(v.ok, true)
+  assert.deepEqual(v.value.cells, ['1_2'])
+  assert.equal(v.value.ratePerSecond, 2)
+  assert.deepEqual(v.value.fields, { Marina: ['rating'] })
+  assert.deepEqual(v.value.servedTypes, ['Marina'])
+  assert.deepEqual(validateSettings({ fields: {} }, base).value.fields, {}, 'fields replaced as a whole')
+})
+
+test('the limiter wait ends when its signal aborts', async () => {
+  const r = new RateLimiter(0.2)
+  await r.acquire()
+  r.penalize()
+  r.penalize()
+  const ac = new AbortController()
+  const t0 = Date.now()
+  const p = r.acquire(ac.signal)
+  setTimeout(() => ac.abort(new Error('stopped')), 20)
+  await assert.rejects(p, /stopped/)
+  assert.ok(Date.now() - t0 < 1000)
+})

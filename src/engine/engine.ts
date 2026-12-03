@@ -10,8 +10,9 @@ import { normalize } from '../ac/mapping'
 import { isPoiType, type Bbox, type PoiType } from '../ac/types'
 import type { Settings } from '../settings'
 import type { Store } from '../store/store'
-import { cellBbox, cellCentre, cellsForBbox, haversine, type Position } from '../store/geo'
+import { cellBbox, cellCentre, nearestCells, type Position } from '../store/geo'
 import { WorkQueue, itemKey, type Priority, type WorkItem } from './queue'
+import { sleep } from './rate'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -64,7 +65,7 @@ export class Engine {
   private savesSinceEvict = 0
   private planTimer: NodeJS.Timeout | undefined
   private loop: Promise<void> | undefined
-  private sleeper: { cancel: () => void } | undefined
+  private abort = new AbortController()
   private readonly now: () => number
 
   constructor(private readonly d: EngineDeps) {
@@ -74,6 +75,7 @@ export class Engine {
   start(): void {
     if (this.running) return
     this.running = true
+    this.abort = new AbortController()
     this.planSelected()
     this.planTimer = setInterval(() => {
       this.planSelected()
@@ -87,7 +89,8 @@ export class Engine {
     this.running = false
     if (this.planTimer) clearInterval(this.planTimer)
     this.planTimer = undefined
-    this.sleeper?.cancel()
+    // Ends a rate-limit or offline wait and any request in flight.
+    this.abort.abort(new Error('stopped'))
     this.queue.clear()
     for (const [, ws] of this.p0Waiters) for (const w of ws) w(false)
     this.p0Waiters.clear()
@@ -168,14 +171,7 @@ export class Engine {
    * cell is selected, otherwise it is discarded.
    */
   viewed(area: Bbox, centre: Position): void {
-    const cells = cellsForBbox(area, 400)
-      .map((c) => {
-        const m = cellCentre(c)
-        return { c, d: haversine(centre.latitude, centre.longitude, m.latitude, m.longitude) }
-      })
-      .sort((a, b) => a.d - b.d)
-      .slice(0, MAX_VIEWED_CELLS)
-      .map((x) => x.c)
+    const cells = nearestCells(area, centre, MAX_VIEWED_CELLS)
     const key = [...cells].sort().join(',')
     this.queue.setFocus(centre)
     // Same cells as a moment ago: focus moved, nothing to replan.
@@ -185,7 +181,7 @@ export class Engine {
     this.viewedCells = cells
     const keep = new Set(cells)
     const selected = this.selected()
-    this.queue.rewrite((i) => {
+    this.rewriteQueue((i) => {
       if (i.priority !== 1 || keep.has(i.cell)) return i
       return selected.has(i.cell) ? { ...i, priority: 2 } : undefined
     })
@@ -202,7 +198,13 @@ export class Engine {
   /** Settings changed: drop work for types no longer served, replan. */
   settingsChanged(): void {
     const served = this.served()
-    this.queue.rewrite((i) => {
+    const selected = this.selected()
+    const viewed = new Set(this.viewedCells)
+    this.rewriteQueue((i) => {
+      // P2 work for a cell no longer selected (and not in view) is dropped.
+      if (i.priority === 2 && !selected.has(i.cell) && !viewed.has(i.cell) && !this.refreshCells.has(i.cell)) {
+        return undefined
+      }
       if (i.kind !== 'detail') return i
       const s = this.d.store.getState(i.acId)
       return s && !served.has(s.poiType) ? undefined : i
@@ -235,6 +237,19 @@ export class Engine {
     })
   }
 
+  /** Rewrites the queue, settling P0 callers and retry counts of dropped items. */
+  private rewriteQueue(fn: (i: WorkItem) => WorkItem | undefined): void {
+    this.queue.rewrite((i) => {
+      const n = fn(i)
+      if (!n) {
+        this.attempts.delete(itemKey(i))
+        if (i.kind === 'detail') this.settleP0(i.acId, false)
+        else this.refreshCells.delete(i.cell)
+      }
+      return n
+    })
+  }
+
   private settleP0(acId: string, ok: boolean): void {
     const ws = this.p0Waiters.get(acId)
     if (!ws) return
@@ -254,18 +269,13 @@ export class Engine {
 
   // ---- the worker ----
 
-  private sleep(ms: number): Promise<void> {
-    if (this.d.sleep) return this.d.sleep(ms)
-    return new Promise((resolve) => {
-      let t: NodeJS.Timeout | undefined = undefined
-      const done = () => {
-        clearTimeout(t)
-        this.sleeper = undefined
-        resolve()
-      }
-      t = setTimeout(done, ms)
-      this.sleeper = { cancel: done }
-    })
+  /** Waits, ending early (without error) when the engine stops. */
+  private async pause(ms: number): Promise<void> {
+    try {
+      await (this.d.sleep ? this.d.sleep(ms) : sleep(ms, this.abort.signal))
+    } catch {
+      // stopped
+    }
   }
 
   private async run(): Promise<void> {
@@ -285,6 +295,7 @@ export class Engine {
           this.d.debug('ActiveCaptain reachable again')
         }
       } catch (e) {
+        if (!this.running) break
         await this.failed(item, e)
       }
     }
@@ -301,9 +312,11 @@ export class Engine {
       }
       // P0 callers cannot wait a minute.
       if (item.kind === 'detail') this.settleP0(item.acId, false)
+      // The most urgent item is retried once a minute; its success is the
+      // signal that ActiveCaptain is reachable again.
       this.queue.add(item)
       this.activity = 'offline'
-      await this.sleep(OFFLINE_RETRY_MS)
+      await this.pause(OFFLINE_RETRY_MS)
       return
     }
     const key = itemKey(item)
@@ -327,10 +340,16 @@ export class Engine {
 
   private async execList(item: Extract<WorkItem, { kind: 'list' }>): Promise<void> {
     this.activity = `listing cell ${item.cell}`
-    const listed = await this.d.client.listCell(cellBbox(item.cell))
-    const typed = listed.filter((p): p is typeof p & { poiType: PoiType } => isPoiType(p.poiType))
-    const res = this.d.store.indexCell(item.cell, typed, this.now())
+    const list = await this.d.client.listCell(cellBbox(item.cell), this.abort.signal)
+    const typed = list.points.filter((p): p is typeof p & { poiType: PoiType } => isPoiType(p.poiType))
+    const inUnresolved = (lat: number, lon: number) =>
+      list.unresolved.some((b) => lat >= b.south && lat <= b.north && lon >= b.west && lon <= b.east)
+    const res = this.d.store.indexCell(item.cell, typed, this.now(), inUnresolved)
     if (res.removed.length) this.d.onRemoved(res.removed)
+    if (res.kept) this.d.error(`cell ${item.cell}: the list was missing ${res.kept} stored points; kept them`)
+    if (list.unresolved.length) {
+      this.d.debug(`cell ${item.cell}: ${list.unresolved.length} clusters could not be split; their points are kept`)
+    }
     const refreshAll = this.refreshCells.delete(item.cell)
     const viewed = this.viewedCells.includes(item.cell)
     const selected = this.selected().has(item.cell)
@@ -353,7 +372,7 @@ export class Engine {
       return
     }
     this.activity = `fetching ${item.acId}`
-    const raw = await this.d.client.getDetail(item.acId)
+    const raw = await this.d.client.getDetail(item.acId, this.abort.signal)
     if (!raw) {
       if (this.d.store.deletePoi(item.acId)) this.d.onRemoved([item.acId])
       this.settleP0(item.acId, false)

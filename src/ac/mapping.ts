@@ -163,7 +163,10 @@ function readField(def: FieldDef, section: AcSection, acId: string): FieldValue 
       if (typeof raw !== 'string') return undefined
       const v = raw.trim()
       if (!v || /\s/.test(v)) return undefined
-      return /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v}`
+      // Community-edited: only web links, never another scheme (javascript:).
+      if (/^https?:\/\//i.test(v)) return v
+      if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return undefined
+      return `https://${v}`
     }
   }
 }

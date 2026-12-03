@@ -26,6 +26,8 @@ export const OLD_PLUGIN_ID = 'signalk-activecaptain-resources'
 export const AREA_LOG_MS = 2 * 3_600_000
 const AREA_LOG_MAX = 200
 const NORM_CACHE_MAX = 5000
+/** Most waypoints one query answers (nearest first). */
+export const MAX_RESULTS = 2000
 
 export interface ServiceDeps {
   store: Store
@@ -145,16 +147,16 @@ export class Service {
 
   // ---- projection ----
 
-  private normalized(acId: string): { n: NormalizedPoi; fetchedAt: number } | undefined {
+  /**
+   * The normalised record. With `fetchedAt` known (a query row carries it),
+   * a cache hit skips reading and decompressing the stored record.
+   */
+  private normalized(acId: string, fetchedAt?: number): { n: NormalizedPoi; fetchedAt: number } | undefined {
+    const cached = this.normCache.get(acId)
+    if (cached && fetchedAt !== undefined && cached.fetchedAt === fetchedAt) return this.touch(acId, cached)
     const raw = this.store.getRaw(acId)
     if (!raw) return undefined
-    const hit = this.normCache.get(acId)
-    if (hit && hit.fetchedAt === raw.fetchedAt) {
-      // refresh LRU position
-      this.normCache.delete(acId)
-      this.normCache.set(acId, hit)
-      return hit
-    }
+    if (cached && cached.fetchedAt === raw.fetchedAt) return this.touch(acId, cached)
     const n = normalize(raw.raw)
     if (!n) return undefined
     const entry = { n, fetchedAt: raw.fetchedAt }
@@ -166,18 +168,46 @@ export class Service {
     return entry
   }
 
+  private touch<T>(acId: string, e: T & { n: NormalizedPoi; fetchedAt: number }): T & { n: NormalizedPoi; fetchedAt: number } {
+    // Re-insert to keep the Map in least-recently-used order.
+    this.normCache.delete(acId)
+    this.normCache.set(acId, e)
+    return e
+  }
+
   /** The projected waypoint of a complete, served point. */
-  waypoint(acId: string): WaypointResource | undefined {
-    const e = this.normalized(acId)
+  waypoint(acId: string, fetchedAt?: number): WaypointResource | undefined {
+    const e = this.normalized(acId, fetchedAt)
     if (!e || !this.settings.servedTypes.includes(e.n.poiType)) return undefined
     return projectWaypoint(e.n, this.enabledFields(e.n.poiType), new Date(e.fetchedAt).toISOString())
   }
 
+  /**
+   * A point was saved. A delta goes out only when the point lies in an area a
+   * client asked about recently: nobody else can be showing it, and on
+   * servers that drop the delta's v2 flag every delta lands in the v1 data
+   * model, which is never pruned.
+   */
   private pointChanged(acId: string, t: PoiType): void {
     this.normCache.delete(acId)
     if (!this.settings.servedTypes.includes(t)) return
-    const wp = this.waypoint(acId)
+    const e = this.normalized(acId)
+    if (!e || !this.inRecentArea(e.n.lat, e.n.lon)) return
+    const wp = this.waypoint(acId, e.fetchedAt)
     if (wp) this.deltas.push(waypointId(acId), wp)
+  }
+
+  private inRecentArea(lat: number, lon: number): boolean {
+    const since = this.now() - AREA_LOG_MS
+    return this.areaLog.some(
+      (a) =>
+        a.at > since &&
+        lat >= a.bbox.south &&
+        lat <= a.bbox.north &&
+        (a.bbox.west <= a.bbox.east
+          ? lon >= a.bbox.west && lon <= a.bbox.east
+          : lon >= a.bbox.west || lon <= a.bbox.east)
+    )
   }
 
   // ---- the waypoints provider ----
@@ -206,6 +236,8 @@ export class Service {
 
   listWaypoints(query: Record<string, unknown>): Record<string, WaypointResource> {
     const q = this.parseQuery(query)
+    // Projection runs on the event loop: answer at most the nearest MAX_RESULTS.
+    q.limit = Math.min(q.limit ?? MAX_RESULTS, MAX_RESULTS)
     const rows = this.store.query(q) ?? []
     // A viewed area: queue its cells, remember it for live switch deltas.
     let area: Bbox | undefined
@@ -224,7 +256,7 @@ export class Service {
     const out: Record<string, WaypointResource> = {}
     const served: string[] = []
     for (const r of rows) {
-      const wp = this.waypoint(r.acId)
+      const wp = this.waypoint(r.acId, r.fetchedAt)
       if (!wp) continue
       out[waypointId(r.acId)] = wp
       served.push(r.acId)

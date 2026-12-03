@@ -111,6 +111,13 @@ export = function activeCaptainPlugin(app: App) {
         pluginEnabled: (id) => !!app.pluginsMap?.[id] && app.getPluginOptions?.(id)?.enabled === true
       })
       registerProviders()
+      // The plugin wrapper around handleMessage drops the v2 flag on current
+      // servers (it takes two parameters), so these deltas also land in the v1
+      // data model. The service only sends deltas for points in areas a client
+      // asked about, which keeps that small.
+      if (app.handleMessage.length < 3) {
+        debug('server drops the v2 flag on plugin deltas; waypoint deltas also reach the v1 data model')
+      }
       svc.start()
       if (svc.oldPluginEnabled()) {
         error('signalk-activecaptain-resources is also enabled: ActiveCaptain points will appear twice')
