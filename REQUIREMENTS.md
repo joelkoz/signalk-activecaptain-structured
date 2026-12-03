@@ -1,0 +1,497 @@
+# Requirements: signalk-activecaptain-structured
+
+This document is for AI agents implementing or reviewing this plugin. It is
+the authoritative implementation spec and test plan. The field-by-field
+mapping is in [`docs/field-catalogue.md`](docs/field-catalogue.md).
+
+## 1. Purpose and scope
+
+A Signal K server plugin that publishes Garmin ActiveCaptain points of interest
+as **structured waypoints** (SignalK/signalk-server#3407 core contract,
+SignalK/signalk-server#3077 waypoint profile). It replaces `signalk-activecaptain-resources`, which serves
+the same points as read-only notes with a pre-rendered HTML description.
+
+The plugin is:
+
+1. a read-only **`templates` provider**: one template per ActiveCaptain POI
+   type (`actcapt:marina`, `actcapt:anchorage`, …);
+2. a read-only **`waypoints` provider**, answering positioned queries from a
+   **local store**, so points stay available offshore;
+3. a **fetch engine** that fills and refreshes the store from ActiveCaptain at
+   a polite rate;
+4. a **plotter-extension panel** (Freeboard-SK, "FSK", is the reference host) for
+   server-wide serve switches and status;
+5. a standalone **web app** for the pre-fetch grid and per-template field
+   curation.
+
+There is no server plugin-config UI: settings live in the panel and web app.
+
+### 1.1 Out of scope for v1
+
+- Writing to ActiveCaptain (reviews, edits). The `acUrl` field links there.
+- Notes output for clients that predate structured waypoints (decided: warn
+  instead, §11).
+- Search on template fields (SignalK/freeboard-sk#1429; later a query proxy,
+  §6.6).
+- A route-corridor pre-fetch helper, or drawn areas (decided: grid only).
+- ActiveCaptain photos and review text (`featuredReview` is never served).
+
+## 2. Package and runtime
+
+| Item | Value |
+|---|---|
+| npm name / plugin id | `signalk-activecaptain-structured` |
+| `signalk.displayName` | "ActiveCaptain Points of Interest" (proposal) |
+| keywords | `signalk-node-server-plugin`, `signalk-webapp`, `signalk-category-plotter-extensions`, `signalk-category-chart-plotters` |
+| `signalk-plugin-enabled-by-default` | `true`: it works with no configuration (viewed areas fill automatically) |
+| Node | `>=24` (Signal K community baseline; `node:sqlite` with no native dependency, so nothing to compile at install). Venus OS v3.80+ ships its own armv7 Node 24; R*Tree there is untested (fallback in §5.1) |
+| Server | 2.31+ for non-admin writes (`router.access('readwrite')`); older servers work with admin-only settings writes |
+| Licence | MIT. The ActiveCaptain HTTP client is new code; if any of the old plugin's code is reused, its MIT notice is kept in `NOTICE`. |
+| Language | TypeScript plugin (CommonJS output); React + Vite for the web app and the panel (two entry points, one build into `public/`) |
+
+`public/` is served by the server's webapp mount at
+`/signalk-activecaptain-structured/`; the panel is
+`/signalk-activecaptain-structured/panel.html` from the same build. The
+`signalk-webapp` keyword is justified because the package has a real
+standalone web app (the provider guide's warning is about packages whose only
+UI is iframe assets).
+
+## 3. Data source: the ActiveCaptain community API
+
+Unauthenticated JSON endpoints, as used by the old plugin. Facts verified
+2026-12-02:
+
+- **List** `POST https://activecaptain.garmin.com/community/api/v1/points-of-interest/bbox`
+  `{north, west, south, east, zoomLevel, poiTypes?}` → `pointsOfInterest[]`:
+  `id`, `mapLocation{latitude,longitude}`, `name`, `poiType`,
+  `reviewSummary{averageRating, numberOfReviews}`, `poiCount`. Always sent
+  with `zoomLevel: 17` (unclustered; any entry with `poiCount > 1` is a
+  cluster and is skipped and logged).
+- **Detail** `GET …/points-of-interest/<id>/summary` → the full record
+  (sections `pointOfInterest`, `navigation`, `contact`, `fuel`, `dockage`,
+  `mooring`, `amenity`, `retail`, `services`, `business`, `reviewSummary`,
+  `featuredReview`, `businessProgram`), 1–12 KB.
+- Values are `Yes`/`No`/`Nearby`/`Unknown` strings; lengths are metres (with a
+  `distanceUnit` marker the client checks); prices carry `currency`,
+  `pricingOption` and `priceDate`; section notes are `[{field, value}]`.
+- **POI types** observed: Marina, Anchorage, Business, Bridge, Hazard, Inlet,
+  BoatRamp, Ferry, Dam; the old plugin also requests Lock. The build
+  confirms the full list with a wider sample before fixing the template set.
+
+**Client rules:** an honest `User-Agent` naming the plugin and version; one
+request in flight by default; token-bucket rate limit (§5.4); exponential
+backoff on 429/5xx; never retries a 404 (deleted POI → delete locally).
+
+**Risk (accepted, inherited from the old plugin):** this is an undocumented
+community API without a key. Garmin can change or block it. Mitigations: the
+store keeps serving what it has; the client is isolated behind one module
+(`src/ac/client.ts`) with recorded-shape contract tests, so a change is a
+one-module fix; the polite rate is the default and has a hard cap.
+
+## 4. The templates
+
+### 4.1 One template per POI type
+
+| Key (`templates` resource id) | `id` (waypoint `type`) | `name` | `icon` / `icons` |
+|---|---|---|---|
+| `waypoints:actcapt:marina` | `actcapt:marina` | Marina (ActiveCaptain) | `marina` / `["marina"]` |
+| `waypoints:actcapt:anchorage` | `actcapt:anchorage` | Anchorage (ActiveCaptain) | `anchorage` / fixed |
+| … one per type: business, bridge, hazard, inlet, boatramp, ferry, dam, lock | | | the FSK built-in POI id of the same name |
+
+- `resourceType: "waypoints"`, `includeDescription: true` (ActiveCaptain's
+  main "PoiNotes" are the root `description`), `summary` per template
+  (proposal: Marina `rating, fuelDiesel, dockMaxLoa, navApproachDepth,
+  vhfChannel`; Anchorage `rating, navApproachDepth, navTideRange`; Bridge
+  `navBridgeClearance, navFixedBridge, vhfChannel`).
+- Icons are **bare ids** (shared vocabulary), fixed to one entry: FSK's
+  built-in POI icon ids already equal the lowercased ActiveCaptain type, and a
+  Symbols API override (`fsk:marina`) then applies automatically.
+- Every schema field carries `readOnly: true` (provider-managed). The schema
+  never sets `additionalProperties: false` and declares no reserved name.
+- Published only for **served** types (§7.1): a switched-off type has no
+  waypoints, so its template is withdrawn too.
+- Carries **`"userCreatable": false`**: these templates describe provider-managed
+  data, so a client should not offer them when the user creates a waypoint.
+  This member is proposed for SignalK/signalk-server#3407 (§16); clients that
+  don't know it ignore it, as the RFC requires for unknown template members.
+
+### 4.2 Fields
+
+The authoritative list is [`docs/field-catalogue.md`](docs/field-catalogue.md):
+per field its key, kind, unit category, which POI types carry it, and its
+**per-template default**.
+Rules:
+
+- Keys are flat, section-prefixed camelCase (`fuelDiesel`, `dockMaxLoa`,
+  `svcHaulOut`); never colons, never `^sk[A-Z]`.
+- `Yes`/`No`/`Nearby` → `{"type":"string","enum":["Yes","No","Nearby"]}`.
+  **`Unknown` is stored as an absent field**, so a show rule never reads
+  unknown as no.
+- Lengths → `number` in metres with `x-sk-category` `depth` (approach depth,
+  tide range) or `length` (bridge clearance, max LOA, max beam). A value of 0
+  for clearance, depth or tide is "not given" and is absent.
+- Prices → `number` plus the currency (`dockCurrency`, ISO code; `UNK` →
+  absent), pricing option and price date fields.
+- Section notes → one text field per section (`fuelNotes`, …), entries joined
+  with blank lines, `field: value` prefixes dropped where the field is the
+  generic `PoiNotes`.
+- `lastModified` = newest `dateLastModified` across all sections (RFC 3339);
+  `acUrl` = `https://activecaptain.garmin.com/en-US/pois/<id>`.
+- Never served: `featuredReview.*` (a member's writing and handle) and
+  `businessProgram.*` (Garmin advertising metadata).
+
+### 4.3 Curation is per template and is a projection
+
+The store keeps the **complete raw record** (§5.1). Settings hold, per
+template, the set of switched-on field keys (initially the shipped defaults).
+Both the template schema and each served waypoint's bag are built from that
+set at serve time. Changing it never refetches anything. A changed template is
+picked up by FSK on its next template load; saved FSK show rules on a field
+that is switched off stop matching, so the web app warns before switching a
+field off.
+
+## 5. The engine
+
+### 5.1 Store
+
+SQLite file in `app.getDataDirPath()`, opened with `node:sqlite`. Node's bundled
+SQLite includes R*Tree (verified 2026-12-03 on Node 24: macOS and linux arm64).
+The backend is detected at runtime, because Venus OS's own Node 24 is untested.
+On open, the store runs `CREATE VIRTUAL TABLE IF NOT EXISTS poi_rtree USING
+rtree(…)` inside a try/catch.
+- On success, the `rtree` backend is used.
+- On `no such module: rtree`, the store uses the `index` backend instead: a
+  plain index on `poi(lat, lon)` with a bounding-box query, which is fast
+  enough at ActiveCaptain's scale.
+- The backend in use is recorded in `meta`, logged once via `app.debug`, and
+  reported by `GET /status`.
+- There is one query layer with two strategies, so position, bbox and `limit`
+  return identical results on either backend. Only the candidate selection
+  differs; distance filtering and ordering are shared.
+
+| Table | Contents |
+|---|---|
+| `poi` | `ac_id` PK, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` |
+| `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
+| `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner), `selected`, `listed_at`, counts (`indexed`, `complete`), `last_error` |
+| `meta` | schema version, last ActiveCaptain contact, online state |
+
+Only `complete` rows are ever served (decision: complete or absent).
+
+### 5.2 Work queue
+
+One queue, one worker, ordered by priority then distance:
+
+| Priority | Work | Source |
+|---|---|---|
+| P0 | detail for one id | `getResource` for an `ac-` id not yet complete (a route or destination waypoint) |
+| P1 | list a cell, then details nearest-first | a viewed area (FSK area query) |
+| P2 | list a cell, then details | selected pre-fetch cells, cell by cell |
+| P3 | refresh | change-detected and over-age points (§5.5) |
+
+- A **list** call covers one 1° cell (the same grid as pre-fetch), so viewed
+  areas and pre-fetch share one index and one freshness record per cell. A
+  viewed cell's list is reused for 24 h before a P1 query lists it again.
+- Ids found in a list become `indexed` rows and queue for detail. Types that
+  are switched off are not queued (they are still indexed: listing is one call
+  per cell regardless).
+- A P1 burst ends when the viewed area changes: FSK's next area query
+  re-prioritises around the new centre; unfinished P1 work drops to P2 if its
+  cell is selected, otherwise it is discarded.
+
+### 5.3 Telling FSK about finished waypoints
+
+When a detail completes (or a refresh changes a served point), the plugin
+emits the projected waypoint as a v2 delta, the same shape the server's
+resources API emits:
+`app.handleMessage(pluginId, {updates:[{values:[{path:'resources.waypoints.ac-<id>', value}]}]}, SKVersion.v2)`.
+Deltas are coalesced (up to 1 s or 50 values per message). A deleted POI emits
+`value: null`. Freeboard-SK (since SignalK/freeboard-sk#1442) merges these one id at a time, so points pop
+in without a refetch. **Build check:** confirm a provider plugin's delta
+reaches FSK's `applyWaypointDeltas` exactly as the API's own does.
+
+**Serve switches apply live.** The plugin keeps a log of the areas it answered
+in the last 2 hours. Switching a type off emits `value: null` for that type's
+points inside those areas; switching it on emits their values. That bounds the
+push to what an open Freeboard can be holding (coalesced as above).
+**Curation applies on reload:** FSK reads templates when it loads, so the web
+app says "Reload Freeboard to see the new fields" and no deltas are sent.
+
+### 5.4 Rate and online state
+
+- Token bucket, default **1 request/s**, user-settable in the web app between
+  0.2 and 3/s (hard cap). 429 or 5xx → back off (2 s doubling to 5 min),
+  resume at the configured rate after a success.
+- **Offline detection:** a network failure marks the engine offline; it probes
+  once a minute with a cheap list call. Offline, everything is served from the
+  store and the queue waits.
+
+### 5.5 Refresh (decided: change detection + max age)
+
+- Every cell list compares each id's `list_sig` with the stored one; a change
+  (name, rating or review count) queues the point at P3.
+- Ids the list no longer returns for that cell are deleted (null delta).
+- Any complete point older than **max age** (default 90 days, settable) queues
+  at P3 the next time its cell is listed.
+- Web app: per-cell **Refresh now** relists the cell and requeues all its
+  points at P2.
+- A refreshing point keeps serving its old copy until the new one is complete.
+
+### 5.6 Disk cap (proposal, v1 extra)
+
+Default cap 500 MB. Over the cap, evict complete points that are **not** in a
+selected cell, least recently served first. Web app shows store size and
+offers **Clear viewed-only data**. (A dense 1° cell is roughly 600–1,000
+points at about 1–2 KB gzipped each, so a cap of 500 MB is generous.)
+
+## 6. The waypoints provider
+
+### 6.1 Waypoint shape
+
+```jsonc
+"ac-11858": {
+  "name": "Example Harbour Marina",
+  "description": "ActiveCaptain PoiNotes text",
+  "type": "actcapt:marina",
+  "feature": {
+    "type": "Feature",
+    "geometry": { "type": "Point", "coordinates": [-76.48, 38.97] },
+    "properties": {
+      "skIcon": "marina",
+      "readOnly": true,
+      "rating": 4.5, "reviewCount": 190,
+      "fuelDiesel": "Yes", "dockMaxLoa": 45.72, "navApproachDepth": 3.66,
+      "vhfChannel": "09,16", "acUrl": "https://activecaptain.garmin.com/en-US/pois/11858",
+      "lastModified": "2026-09-02T16:12:02Z"
+      // … the template's switched-on fields; absent when Unknown
+    }
+  },
+  "timestamp": "2026-12-03T10:15:00Z"   // when the plugin fetched it
+}
+```
+
+Ids are `ac-<activecaptain id>`. Reads accept any safe id (only writes require
+a UUID), and the prefix lets `getResource` turn foreign ids away immediately
+(the bug fixed by KvotheBloodless/signalk-activecaptain-resources#13).
+
+### 6.2 `listResources(query)`
+
+Answers **only from the store, only complete points of served types**, never
+waiting on the network.
+
+| Query | Answer |
+|---|---|
+| `position` + `distance` | points within `distance` metres of `position` (same semantics as the built-in provider's `passFilter`), R*Tree prefilter; also enqueues P1 work for the cells it touches |
+| `bbox` | points inside it (antimeridian-crossing boxes split in two); enqueues P1 |
+| either, plus `limit` | nearest-first to `position` (or the bbox centre), cut at `limit` |
+| `limit` only | the first `limit` complete points: FSK's `limit=N+1` probe sees a large source and switches to area loading |
+| no geo, no `limit` | rejects with "positioned query required" (the server drops a rejecting provider from merged lists; FSK classes it large by rejection) |
+| any other param (`zoom`, `href`, future `q`) | ignored |
+
+### 6.3 `getResource(id)`
+
+- Not `ac-…` → reject at once ("not an ActiveCaptain id").
+- Complete → the projected waypoint.
+- Not complete and online → P0 fetch, awaited up to 10 s, then served;
+  otherwise not found. Offline → not found.
+
+### 6.4 Writes
+
+`setResource` and `deleteResource` reject (read-only provider; every waypoint
+also carries `readOnly: true`).
+
+### 6.5 The templates provider
+
+`listResources({resourceType})` returns the served types' templates keyed
+`waypoints:actcapt:<type>` when `resourceType` is absent or `waypoints`, else
+`{}`. `getResource` by key. Writes reject. Templates are regenerated whenever
+curation or serve switches change.
+
+### 6.6 Room for the query proxy
+
+A proposed Freeboard-SK helper route would push a property query to providers
+in-process through `app.resourcesApi.listResources`. v1
+keeps that door open without building it: the store's projection and filter
+code is one module (`src/store/query.ts`) that already evaluates conditions in
+the `resources.setFilter` grammar against projected waypoints (used by tests
+today), and unknown params are ignored rather than rejected. Adding a `q`
+param later is a small change to §6.2.
+
+## 7. Settings and private API
+
+### 7.1 Settings (server-wide)
+
+`settings.json` in the data dir:
+
+```jsonc
+{
+  "servedTypes": ["Marina","Anchorage","Business","Bridge","Hazard","Inlet","BoatRamp","Ferry","Dam","Lock"],
+  "fields": { "Marina": ["rating","fuelDiesel", "…"], "Anchorage": ["…"] },  // absent type = shipped defaults
+  "cells": ["38_-77", "38_-76"],          // selected pre-fetch cells
+  "ratePerSecond": 1,
+  "maxAgeDays": 90,
+  "diskCapMB": 500
+}
+```
+
+Server-wide by design: a type switched off is neither fetched nor served, for
+every device.
+
+### 7.2 Routes (`/plugins/signalk-activecaptain-structured/api/…`)
+
+| Method + path | Access | Use |
+|---|---|---|
+| `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type, old-plugin warning |
+| `GET /settings` · `PUT /settings` | `readonly` · `readwrite` | the §7.1 document (validated; unknown keys rejected) |
+| `GET /cells?bbox=…` | `readonly` | cells in view with state, counts, age, progress |
+| `POST /cells/:id/refresh` | `readwrite` | §5.5 Refresh now |
+| `GET /fields` | `readonly` | the field catalogue (keys, titles, kinds, per-type presence and defaults) |
+| `DELETE /store/viewed` | `readwrite` | Clear viewed-only data |
+
+Declared with `router.access(level)`, so read-only users can see status and
+readwrite users can change settings without admin. On servers without
+`access()` (< 2.31) the routes fall back to the default (admin) gate.
+
+## 8. Plotter-extension panel
+
+Manifest: `requires: ["panels.iframe","buttons"]`, `optional: ["display","nightMode","windows"]`.
+One `mapToolbar` button (Material icon `sailing`) toggles the panel
+(`lifecycle: keepAlive`). The panel polls `GET /status` every 3 s while on
+screen (`panel.state` when available).
+
+Contents:
+
+1. **Old-plugin banner** when `signalk-activecaptain-resources` is enabled.
+2. **Status line**: Online · 1/s · queue 312, or Offline, serving the store.
+3. **Serve switches**: one row per POI type with its icon, count stored, and a
+   switch (server-wide; readwrite users only, others see it disabled).
+4. **Open pre-fetch map and fields**: opens the web app in a host window
+   (`windows`) when available, else a new tab.
+
+The panel follows the host's theme (`display`) and night mode.
+
+## 9. Web app
+
+Two tabs, React + Leaflet (OpenSeaMap base layer, as charts-provider-simple's
+NOAA tab):
+
+- **Pre-fetch**: a 1° grid over the map. Click or drag to select or deselect
+  cells. Each cell shows a fill for detail progress, its point count and its
+  age; a side list shows selected cells with Refresh now. A footer shows the
+  queue, rate and store size, with the rate, max age and disk cap settings.
+- **Fields**: a template picker (one per POI type), then the template's fields
+  grouped by section, **each field with its own checkbox** (the unit of
+  curation). Sections collapse and expand; each has a switch that is only an
+  all-on / all-off shortcut and shows a half state when some of its fields are
+  on. "Reset to defaults" and a live preview of the template's summary. Switching a field off asks for
+  confirmation ("Saved show rules on this field will stop matching").
+- The old-plugin banner appears here too.
+
+Responsive: usable at phone width and inside an FSK window.
+
+## 10. Units
+
+The plugin stores lengths in metres and tags them with `x-sk-category`, so
+every client that honours Unit Preferences displays them in the user's units.
+The panel and web app display only counts, ages, rates and sizes, no
+quantities with Signal K units.
+
+## 11. Migration from signalk-activecaptain-resources
+
+No user data to convert: the old plugin stored nothing. On start and in
+`/status`, the plugin checks whether the old plugin is installed and enabled
+(the server's plugin list) and, if so, warns in the panel, the web app and the
+server log that every point will appear twice and how to remove it. The README
+states the minimum Freeboard-SK version (the first release with
+SignalK/freeboard-sk#1442) and
+explains that notes-only clients will not show these points.
+
+## 12. Engineering rules
+
+- Complete or absent: never serve an `indexed` point.
+- The ActiveCaptain client is the only module that talks to the network.
+- The provider methods never wait on the network, except `getResource`'s
+  bounded P0 wait.
+- Nothing in the request path throws past the provider boundary; failures are
+  logged with `app.debug` (expected conditions) or `app.error` (unexpected).
+- Never serve `featuredReview` or `businessProgram`.
+- Rate cap is hard: no code path exceeds 3 requests/s.
+- Public repo carries no boat-specific details; test fixtures are synthetic
+  records in ActiveCaptain's shape, not copied community content.
+
+## 13. Test plan
+
+**Unit (node --test, no network):**
+- Mapping: each POI type's synthetic record → raw store → projection; Unknown
+  absent; zero lengths absent; `UNK` currency absent; notes joining;
+  `lastModified` = newest section date.
+- Templates: each conforms to SignalK/signalk-server#3407 (required members, no reserved names, no
+  `additionalProperties: false`, `x-sk-category` only on numbers); curation
+  changes schema and bag together.
+- Query: position/distance, bbox (incl. antimeridian), `limit` ordering, probe
+  answer, rejection without geo, served-type filter, never `indexed`.
+  The same query cases run against **both store backends**: `rtree`, and
+  `index` forced through an injectable option. Results must be identical. A
+  separate test checks that the open-time probe picks `index` when rtree
+  creation throws `no such module: rtree`.
+- Queue: priority order, nearest-first, P1 re-prioritisation, switched-off
+  types not queued.
+- Rate limiter and backoff (fake timers); offline detection and resume.
+- Change detection: changed signature → P3; vanished id → delete + null delta;
+  max age.
+- Delta coalescing.
+- Settings validation; route access levels registered.
+
+**Contract:** the ActiveCaptain client against recorded response *shapes*
+(synthetic values), plus an opt-in live smoke test (`npm run test:live`, one
+list and one detail call) that CI does not run.
+
+**Integration (a dedicated Signal K dev server with current Freeboard-SK):**
+1. Fresh install, enabled by default; FSK probe classes the provider large.
+2. Pan to a new area: points pop in via deltas while the queue runs.
+3. Select cells in the web app; progress fills; restart the server; queue
+   resumes.
+4. Block network (offline): stored points still serve; status says offline.
+5. Switch Marina off in the panel: no new marina fetches; marinas already on
+   screen disappear without a reload (null deltas). Switch back on: they
+   return.
+6. Curate Marina fields: template and waypoints change; FSK details form shows
+   the new set; the switch-off warning appears.
+7. A route linking an `ac-` waypoint far away: `getResource` P0 fetch, route
+   draws.
+8. Old plugin enabled alongside: banners show.
+9. Read-only user: status visible, switches disabled, writes 403.
+
+**Platform (CI):** open the store and create the R*Tree table on Node 24,
+linux x64 and arm64.
+
+## 14. Repository and publishing
+
+- Standalone `AGENTS.md`, `REQUIREMENTS.md`, `CLAUDE.md` (`@AGENTS.md`), user
+  README with screenshots, `CHANGELOG.md`, MIT `LICENSE`, `signalk.appIcon`
+  as a committed source PNG ≥128×128 whitelisted in `files`.
+- CI: the SK reusable `plugin-ci` workflow; release on `v*` tags; build
+  scripts log to stderr, because the registry's pack check parses stdout. Aim
+  for a Signal K plugin registry score of 100 from the first release.
+
+## 15. Design decisions (2026-12-03)
+
+- **Fill:** viewed areas *and* selected pre-fetch cells (§5.2).
+- **v1 extras:** fetch-rate control (§5.4) and the disk cap with "Clear
+  viewed-only data" (§5.6). No panel "Fetch this view now"; panel search
+  deferred to SignalK/freeboard-sk#1429 / the query proxy.
+- **Live updates:** serve switches live, curation on reload (§5.3).
+- **Template picker:** emit `userCreatable: false` (§4.1) and propose it.
+- **Defaults:** the field catalogue's per-template defaults and summaries are the
+  starting point; review them in the built web app against real stored data
+  before the first npm release.
+
+- **Node floor:** `>=24`, the Signal K community baseline (§2). The store's
+  rtree fallback (§5.1) covers platforms whose Node build lacks R*Tree.
+
+## 16. Related upstream work
+
+- `userCreatable` as an optional template member on
+  SignalK/signalk-server#3407.
+- Freeboard-SK: hide templates with `userCreatable: false` from the waypoint
+  template picker.

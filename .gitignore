@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+coverage/
+*.sqlite
+*.sqlite-*
+*.db
+*.tgz
+# Build output (rebuilt by `npm run build` / `prepare`, shipped in the npm package)
+plugin/
+public/
+.vite/
