@@ -3,8 +3,8 @@
 
 export const MIN_RATE = 0.2
 /** Hard cap: no setting can exceed this many requests per second. */
-export const MAX_RATE = 3
-export const DEFAULT_RATE = 1
+export const MAX_RATE = 4
+export const DEFAULT_RATE = 2
 
 const BACKOFF_START_MS = 2_000
 const BACKOFF_MAX_MS = 5 * 60_000

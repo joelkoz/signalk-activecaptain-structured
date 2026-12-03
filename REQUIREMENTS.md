@@ -246,8 +246,9 @@ app says "Reload Freeboard to see the new fields" and no deltas are sent.
 
 ### 5.4 Rate and online state
 
-- Token bucket, default **1 request/s**, user-settable in the web app between
-  0.2 and 3/s (hard cap). 429 or 5xx → back off (2 s doubling to 5 min),
+- Token bucket, default **2 requests/s** (0.5 s apart). The web app offers
+  1 s, 0.5 s and 0.25 s between requests; the API accepts 0.2 to 4/s (hard
+  cap). 429 or 5xx → back off (2 s doubling to 5 min),
   resume at the configured rate after a success.
 - **Offline detection:** a network failure marks the engine offline. Once a
   minute it retries the most urgent queued item; its success means online
@@ -366,7 +367,7 @@ projected bag) is a change to §6.2 and that one method.
   "servedTypes": ["Marina","Anchorage","Business","Bridge","Hazard","Inlet","BoatRamp","Ferry","Dam","Lock"],
   "fields": { "Marina": ["rating","fuelDiesel", "…"], "Anchorage": ["…"] },  // absent type = shipped defaults
   "cells": ["38_-77", "38_-76"],          // selected pre-fetch cells
-  "ratePerSecond": 1,
+  "ratePerSecond": 2,
   "maxAgeDays": 90,
   "diskCapMB": 500
 }
@@ -464,7 +465,7 @@ will not show these points.
 - Nothing in the request path throws past the provider boundary; failures are
   logged with `app.debug` (expected conditions) or `app.error` (unexpected).
 - Never serve `featuredReview` or `businessProgram`.
-- Rate cap is hard: no code path exceeds 3 requests/s.
+- Rate cap is hard: no code path exceeds 4 requests/s.
 - Public repo carries no boat-specific details; test fixtures are synthetic
   records in ActiveCaptain's shape, not copied community content.
 

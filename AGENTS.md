@@ -94,7 +94,7 @@ runs it. Run it sparingly.
 - **One network module.** Only `src/ac/client.ts` talks to ActiveCaptain. It
   sends an honest `User-Agent`, obeys the token bucket, and backs off on 429
   and 5xx.
-- **Hard rate cap.** No code path exceeds 3 requests/s, whatever the settings
+- **Hard rate cap.** No code path exceeds 4 requests/s, whatever the settings
   say.
 - **Provider methods never wait on the network.** The one exception is
   `getResource`'s bounded (10 s) P0 fetch. Nothing in the request path throws

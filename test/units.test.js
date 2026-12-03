@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { RateLimiter, clampRate, MAX_RATE } = require('../plugin/engine/rate')
+const { RateLimiter, clampRate, MAX_RATE, DEFAULT_RATE } = require('../plugin/engine/rate')
 const { WorkQueue } = require('../plugin/engine/queue')
 const { DeltaCoalescer } = require('../plugin/engine/deltas')
 const { validateSettings, defaultSettings, loadSettings, saveSettings } = require('../plugin/settings')
@@ -24,7 +24,8 @@ function fakeClock() {
 test('rate limiter spaces requests by 1/rate and never exceeds the hard cap', async () => {
   assert.equal(clampRate(100), MAX_RATE)
   assert.equal(clampRate(0), 0.2)
-  assert.equal(clampRate('x'), 1)
+  assert.equal(clampRate('x'), DEFAULT_RATE)
+  assert.equal(DEFAULT_RATE, 2, '0.5 s between requests by default')
   const clock = fakeClock()
   const r = new RateLimiter(2, clock)
   await r.acquire()
@@ -32,7 +33,7 @@ test('rate limiter spaces requests by 1/rate and never exceeds the hard cap', as
   await r.acquire()
   assert.deepEqual(clock.sleeps, [500, 500])
   r.setRate(50)
-  assert.equal(r.getRate(), 3)
+  assert.equal(r.getRate(), 4)
 })
 
 test('backoff doubles from 2 s to 5 min and resets on success', async () => {

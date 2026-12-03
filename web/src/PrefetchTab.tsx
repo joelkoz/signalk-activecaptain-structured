@@ -357,16 +357,18 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
         )}
         <div className="form">
           <label>
-            Requests per second
-            <input
-              type="number"
-              step="0.1"
-              min={limits.rate.min}
-              max={limits.rate.max}
-              defaultValue={settings.ratePerSecond}
+            Time between requests
+            <select
+              value={settings.ratePerSecond}
               disabled={!writable}
-              onBlur={(e) => void saveNumber('ratePerSecond', e.target.value, limits.rate.min, limits.rate.max)}
-            />
+              onChange={(e) => void saveNumber('ratePerSecond', e.target.value, limits.rate.min, limits.rate.max)}
+            >
+              {rateOptions(settings.ratePerSecond).map((r) => (
+                <option key={r} value={r}>
+                  {formatInterval(r)}
+                </option>
+              ))}
+            </select>
           </label>
           <label>
             Refresh points older than (days)
@@ -401,4 +403,17 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
       </aside>
     </div>
   )
+}
+
+/** Requests per second offered in the web app: 1 s, 0.5 s and 0.25 s apart. */
+const RATE_CHOICES = [1, 2, 4]
+
+/** The offered rates, plus a saved rate that is not one of them (set through the API). */
+function rateOptions(current: number): number[] {
+  return RATE_CHOICES.includes(current) ? RATE_CHOICES : [...RATE_CHOICES, current].sort((a, b) => a - b)
+}
+
+function formatInterval(ratePerSecond: number): string {
+  const s = 1 / ratePerSecond
+  return `${Number(s.toFixed(2))} s${ratePerSecond === 2 ? ' (default)' : ''}`
 }

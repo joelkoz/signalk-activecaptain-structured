@@ -51,8 +51,9 @@ from the panel) has two tabs:
 
 ## Good to know
 
-- Points are fetched politely, one at a time (1 per second by default, at most
-  3), so a newly viewed area fills in over a minute or two.
+- Points are fetched politely, one at a time and 0.5 s apart by default (1 s or
+  0.25 s can be chosen in the web app), so a newly viewed area fills in within
+  a minute or so.
 - A point is shown only once all of its details are fetched.
 - Points are refreshed when ActiveCaptain shows they changed, and after 90 days
   at the latest.
