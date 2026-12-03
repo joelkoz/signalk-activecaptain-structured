@@ -64,9 +64,12 @@ Unauthenticated JSON endpoints, as used by the old plugin. Facts verified
 - **List** `POST https://activecaptain.garmin.com/community/api/v1/points-of-interest/bbox`
   `{north, west, south, east, zoomLevel, poiTypes?}` → `pointsOfInterest[]`:
   `id`, `mapLocation{latitude,longitude}`, `name`, `poiType`,
-  `reviewSummary{averageRating, numberOfReviews}`, `poiCount`. Always sent
-  with `zoomLevel: 17` (unclustered; any entry with `poiCount > 1` is a
-  cluster and is skipped and logged).
+  `reviewSummary{averageRating, numberOfReviews}`, `poiCount`. A cell is
+  listed at `zoomLevel: 17`. A few entries are still clusters there
+  (`poiCount > 1`, about 4% in a dense area, sometimes mixing types). Zoom 18
+  and above split them but cap a list at 200 entries, so each cluster is
+  re-listed in a small box around it (±0.004° at zoom 18, halving per level,
+  up to zoom 20). Only points inside the cell are kept.
 - **Detail** `GET …/points-of-interest/<id>/summary` → the full record
   (sections `pointOfInterest`, `navigation`, `contact`, `fuel`, `dockage`,
   `mooring`, `amenity`, `retail`, `services`, `business`, `reviewSummary`,
@@ -74,9 +77,9 @@ Unauthenticated JSON endpoints, as used by the old plugin. Facts verified
 - Values are `Yes`/`No`/`Nearby`/`Unknown` strings; lengths are metres (with a
   `distanceUnit` marker the client checks); prices carry `currency`,
   `pricingOption` and `priceDate`; section notes are `[{field, value}]`.
-- **POI types** observed: Marina, Anchorage, Business, Bridge, Hazard, Inlet,
-  BoatRamp, Ferry, Dam; the old plugin also requests Lock. The build
-  confirms the full list with a wider sample before fixing the template set.
+- **POI types:** Marina, Anchorage, Business, Bridge, Hazard, Inlet,
+  BoatRamp, Ferry, Dam, Lock (Lock confirmed 2026-12-03 on the Erie Canal; its
+  records carry contact details like a bridge).
 
 **Client rules:** an honest `User-Agent` naming the plugin and version; one
 request in flight by default; token-bucket rate limit (§5.4); exponential
@@ -110,6 +113,8 @@ one-module fix; the polite rate is the default and has a hard cap.
   never sets `additionalProperties: false` and declares no reserved name.
 - Published only for **served** types (§7.1): a switched-off type has no
   waypoints, so its template is withdrawn too.
+- Carries `$source: "signalk-activecaptain-structured"` (as in the RFC's
+  example).
 - Carries **`"userCreatable": false`**: these templates describe provider-managed
   data, so a client should not offer them when the user creates a waypoint.
   This member is proposed for SignalK/signalk-server#3407 (§16); clients that
@@ -128,8 +133,14 @@ Rules:
   **`Unknown` is stored as an absent field**, so a show rule never reads
   unknown as no.
 - Lengths → `number` in metres with `x-sk-category` `depth` (approach depth,
-  tide range) or `length` (bridge clearance, max LOA, max beam). A value of 0
-  for clearance, depth or tide is "not given" and is absent.
+  tide range) or `length` (bridge clearance, max LOA, max beam). The section's
+  `distanceUnit` is checked (`Meter`; `Foot` is converted; anything else makes
+  the value absent). A value of 0 is "not given" and is absent.
+- Counts (slips, moorings) and prices: 0 is "not given" and is absent.
+- A rating is absent when there are no reviews.
+- `isFree` flags: ActiveCaptain defaults them to `false`, so only `true` is
+  served.
+- Websites without a scheme get `https://`.
 - Prices → `number` plus the currency (`dockCurrency`, ISO code; `UNK` →
   absent), pricing option and price date fields.
 - Section notes → one text field per section (`fuelNotes`, …), entries joined
@@ -191,7 +202,11 @@ One queue, one worker, ordered by priority then distance:
 
 - A **list** call covers one 1° cell (the same grid as pre-fetch), so viewed
   areas and pre-fetch share one index and one freshness record per cell. A
-  viewed cell's list is reused for 24 h before a P1 query lists it again.
+  viewed cell's list is reused for 24 h before a P1 query lists it again; a
+  selected cell is relisted weekly (P2), which is when change detection runs.
+- A viewed area plans at most the 9 cells nearest its centre.
+- A point fetched by id before it was ever listed (P0) gets its list
+  signature on its first listing without being flagged as changed.
 - Ids found in a list become `indexed` rows and queue for detail. Types that
   are switched off are not queued (they are still indexed: listing is one call
   per cell regardless).
@@ -284,8 +299,7 @@ waiting on the network.
 | `position` + `distance` | points within `distance` metres of `position` (same semantics as the built-in provider's `passFilter`), R*Tree prefilter; also enqueues P1 work for the cells it touches |
 | `bbox` | points inside it (antimeridian-crossing boxes split in two); enqueues P1 |
 | either, plus `limit` | nearest-first to `position` (or the bbox centre), cut at `limit` |
-| `limit` only | the first `limit` complete points: FSK's `limit=N+1` probe sees a large source and switches to area loading |
-| no geo, no `limit` | rejects with "positioned query required" (the server drops a rejecting provider from merged lists; FSK classes it large by rejection) |
+| no geo (with or without `limit`) | rejects with "positioned query required". Freeboard probes with `limit=N+1` and treats a rejection as a large source, so it then queries by area, which is what tells the engine where to fetch. Answering the probe from a store that is still small would make Freeboard load the source once and never query by area. The server drops a rejecting provider from merged lists. |
 | any other param (`zoom`, `href`, future `q`) | ignored |
 
 ### 6.3 `getResource(id)`
@@ -354,7 +368,9 @@ readwrite users can change settings without admin. On servers without
 
 ## 8. Plotter-extension panel
 
-Manifest: `requires: ["panels.iframe","buttons"]`, `optional: ["display","nightMode","windows"]`.
+Manifest: `requires: ["buttons","panels.iframe"]`, `optional: ["windows","display","nightMode","panels.state"]`.
+Two iframe panels: `actcapt-panel` (`panel.html`) and `actcapt-webapp`
+(`index.html`, the web app, opened only in a window).
 One `mapToolbar` button (Material icon `sailing`) toggles the panel
 (`lifecycle: keepAlive`). The panel polls `GET /status` every 3 s while on
 screen (`panel.state` when available).
@@ -365,8 +381,11 @@ Contents:
 2. **Status line**: Online · 1/s · queue 312, or Offline, serving the store.
 3. **Serve switches**: one row per POI type with its icon, count stored, and a
    switch (server-wide; readwrite users only, others see it disabled).
-4. **Open pre-fetch map and fields**: opens the web app in a host window
-   (`windows`) when available, else a new tab.
+4. **Pre-fetch areas and fields…**: opens the `actcapt-webapp` panel in a
+   host window (`windows`) when available, else the web app in a new tab.
+
+Settings writes from the panel and the web app re-read the settings first
+(read-modify-write), so neither overwrites a change the other made.
 
 The panel follows the host's theme (`display`) and night mode.
 

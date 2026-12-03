@@ -1,0 +1,193 @@
+'use strict'
+// The store answers every query identically on both backends.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const { Store, detectBackend } = require('../plugin/store/store')
+const { normalize } = require('../plugin/ac/mapping')
+const geo = require('../plugin/store/geo')
+const rec = require('./fixtures/records')
+
+const ALL = ['Marina', 'Anchorage', 'Business', 'Bridge', 'Hazard', 'Inlet', 'BoatRamp', 'Ferry', 'Dam', 'Lock']
+
+// Points spread around a centre, plus two across the antimeridian.
+const POINTS = [
+  [1, 'Marina', 38.50, -76.50],
+  [2, 'Marina', 38.52, -76.48],
+  [3, 'Anchorage', 38.60, -76.40],
+  [4, 'Bridge', 38.95, -76.95],
+  [5, 'Hazard', 38.10, -76.10],
+  [6, 'Marina', 39.50, -76.50],
+  [7, 'Inlet', -17.0, 179.9],
+  [8, 'Inlet', -17.0, -179.9],
+  [9, 'Lock', 38.505, -76.505]
+]
+
+function seed(store) {
+  // an indexed (incomplete) point is never served
+  const cell = geo.cellId(38.5, -76.5)
+  store.indexCell(cell, [{ id: '99', poiType: 'Marina', name: 'pending', lat: 38.501, lon: -76.501, rating: 0, reviewCount: 0 }], 5)
+  for (const [id, t, lat, lon] of POINTS) {
+    const raw = rec.simple(id, t, lat, lon)
+    store.saveComplete(normalize(raw), raw, 1000 + id)
+  }
+}
+
+const CASES = [
+  ['position + distance', { position: { latitude: 38.5, longitude: -76.5 }, distance: 5000, types: ALL }],
+  ['position + distance + limit', { position: { latitude: 38.5, longitude: -76.5 }, distance: 50000, limit: 3, types: ALL }],
+  ['bbox', { bbox: { west: -77, south: 38, east: -76, north: 39 }, types: ALL }],
+  ['bbox + limit (nearest the centre)', { bbox: { west: -77, south: 38, east: -76, north: 39 }, limit: 2, types: ALL }],
+  ['antimeridian bbox', { bbox: { west: 179, south: -18, east: -179, north: -16 }, types: ALL }],
+  ['antimeridian distance', { position: { latitude: -17, longitude: 180 }, distance: 30000, types: ALL }],
+  ['type filter', { bbox: { west: -77, south: 38, east: -76, north: 39 }, types: ['Marina'] }],
+  ['no types', { bbox: { west: -77, south: 38, east: -76, north: 39 }, types: [] }]
+]
+
+const EXPECTED = {
+  'position + distance': ['1', '2', '9'],
+  'position + distance + limit': ['1', '9', '2'],
+  bbox: ['1', '2', '3', '4', '5', '9'],
+  'bbox + limit (nearest the centre)': ['1', '9'],
+  'antimeridian bbox': ['7', '8'],
+  'antimeridian distance': ['7', '8'],
+  'type filter': ['1', '2'],
+  'no types': []
+}
+
+for (const backend of ['rtree', 'index']) {
+  test(`queries on the ${backend} backend`, () => {
+    const s = new Store({ path: ':memory:', forceBackend: backend === 'index' ? 'index' : undefined })
+    assert.equal(s.backend, backend)
+    seed(s)
+    for (const [name, q] of CASES) {
+      const ids = s.query(q).map((r) => r.acId)
+      assert.deepEqual(ids, EXPECTED[name], `${backend}: ${name}`)
+    }
+    assert.equal(s.query({ types: ALL }), undefined, 'no geo')
+    assert.equal(s.query({ limit: 4, types: ALL }), undefined, 'a limit alone is not a positioned query')
+    s.close()
+  })
+}
+
+test('both backends give identical results', () => {
+  const a = new Store({ path: ':memory:' })
+  const b = new Store({ path: ':memory:', forceBackend: 'index' })
+  seed(a)
+  seed(b)
+  for (const [name, q] of CASES) assert.deepEqual(a.query(q), b.query(q), name)
+  a.close()
+  b.close()
+})
+
+test('detectBackend falls back on "no such module: rtree"', () => {
+  assert.equal(detectBackend(() => {}), 'rtree')
+  assert.equal(
+    detectBackend(() => {
+      throw new Error('no such module: rtree')
+    }),
+    'index'
+  )
+  assert.throws(() =>
+    detectBackend(() => {
+      throw new Error('disk I/O error')
+    })
+  )
+})
+
+test('indexCell: new, changed and removed ids', () => {
+  const s = new Store({ path: ':memory:' })
+  const cell = '38_-77'
+  const p = (id, name, rating = 4, reviews = 2) => ({ id, poiType: 'Marina', name, lat: 38.5, lon: -76.5, rating, reviewCount: reviews })
+  let r = s.indexCell(cell, [p('1', 'A'), p('2', 'B')], 10)
+  assert.deepEqual(r, { needDetail: ['1', '2'], changed: [], removed: [] })
+  // 1 completes
+  s.saveComplete(normalize(rec.simple(1, 'Marina', 38.5, -76.5, 'A')), rec.simple(1, 'Marina', 38.5, -76.5, 'A'), 20)
+  // relist: 1's review count changed, 2 still incomplete, 3 new
+  r = s.indexCell(cell, [p('1', 'A', 4, 3), p('2', 'B'), p('3', 'C')], 30)
+  assert.deepEqual(r, { needDetail: ['2', '3'], changed: ['1'], removed: [] })
+  assert.equal(s.getState('1').stale, 1)
+  // relist without 1: removed (it was complete)
+  r = s.indexCell(cell, [p('2', 'B'), p('3', 'C')], 40)
+  assert.deepEqual(r.removed, ['1'])
+  assert.equal(s.getState('1'), undefined)
+  assert.equal(s.getCell(cell).listedAt, 40)
+  assert.equal(s.getCell(cell).indexed, 2)
+  s.close()
+})
+
+test('workForCell: incomplete, stale and over-age points', () => {
+  const s = new Store({ path: ':memory:' })
+  const cell = geo.cellId(38.5, -76.5)
+  for (const id of [1, 2]) {
+    const raw = rec.simple(id, 'Marina', 38.5, -76.5)
+    s.saveComplete(normalize(raw), raw, id === 1 ? 1000 : 100_000)
+  }
+  s.indexCell(cell, [
+    { id: '1', poiType: 'Marina', name: 'Marina 1', lat: 38.5, lon: -76.5, rating: 3, reviewCount: 1 },
+    { id: '2', poiType: 'Marina', name: 'Marina 2', lat: 38.5, lon: -76.5, rating: 3, reviewCount: 1 },
+    { id: '3', poiType: 'Marina', name: 'new', lat: 38.5, lon: -76.5, rating: 0, reviewCount: 0 }
+  ], 0)
+  const w = s.workForCell(cell, 50_000, 100_000)
+  assert.deepEqual(w.needDetail, ['3'])
+  assert.deepEqual(w.refresh, ['1'])
+  s.close()
+})
+
+test('a saved point survives a reopen and the rtree is rebuilt after an index-backend session', () => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+  const file = path.join(dir, 'db.sqlite')
+  let s = new Store({ path: file, forceBackend: 'index' })
+  const raw = rec.simple(42, 'Marina', 10.5, 20.5)
+  s.saveComplete(normalize(raw), raw, 1)
+  s.close()
+  s = new Store({ path: file })
+  assert.equal(s.backend, 'rtree')
+  assert.deepEqual(s.query({ position: { latitude: 10.5, longitude: 20.5 }, distance: 100, types: ['Marina'] }).map((r) => r.acId), ['42'])
+  assert.equal(s.getRaw('42').raw.pointOfInterest.name, 'Marina 42')
+  s.close()
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('evict removes least recently served points outside selected cells', () => {
+  const s = new Store({ path: ':memory:' })
+  for (let i = 1; i <= 300; i++) {
+    const lat = i <= 150 ? 10.5 : 20.5
+    const raw = rec.simple(i, 'Marina', lat, 30.5)
+    raw.pointOfInterest.notes = [{ field: 'PoiNotes', value: 'x'.repeat(4000) + i }]
+    s.saveComplete(normalize(raw), raw, i)
+  }
+  const before = s.usedBytes()
+  const evicted = s.evict(Math.floor(before / 2), new Set(['10_30']))
+  assert.ok(evicted.length > 0)
+  for (const id of evicted) assert.ok(Number(id) > 150, 'selected cell kept')
+  s.close()
+})
+
+test('clearViewed keeps selected cells only', () => {
+  const s = new Store({ path: ':memory:' })
+  for (const [id, lat] of [[1, 10.5], [2, 20.5]]) {
+    const raw = rec.simple(id, 'Marina', lat, 30.5)
+    s.saveComplete(normalize(raw), raw, 1)
+  }
+  assert.deepEqual(s.clearViewed(new Set(['10_30'])), ['2'])
+  assert.equal(s.counts().complete, 1)
+  s.close()
+})
+
+test('geo: cells, boxes and the antimeridian', () => {
+  assert.equal(geo.cellId(38.9, -76.1), '38_-77')
+  assert.equal(geo.cellId(-0.5, 0.5), '-1_0')
+  assert.deepEqual(geo.cellBbox('38_-77'), { south: 38, west: -77, north: 39, east: -76 })
+  assert.ok(geo.isCellId('38_-77'))
+  assert.ok(!geo.isCellId('90_0'))
+  assert.ok(!geo.isCellId('38_-77; drop'))
+  assert.deepEqual(geo.cellsForBbox({ west: -77, south: 38, east: -76, north: 39 }).sort(), ['38_-76', '38_-77', '39_-76', '39_-77'].sort())
+  assert.deepEqual(geo.cellsForBbox({ west: 179.5, south: 0.1, east: -179.5, north: 0.2 }), ['0_179', '0_-180'])
+  const b = geo.bboxAround({ latitude: 0, longitude: 179.99 }, 2000)
+  assert.ok(b.west > b.east, 'wraps')
+  assert.equal(Math.round(geo.haversine(0, 0, 0, 1)), 111195)
+})

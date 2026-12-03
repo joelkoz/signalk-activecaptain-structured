@@ -1,0 +1,114 @@
+// The three read-only resource providers: waypoints, templates and the
+// plotterExtensions manifest.
+
+import { acIdFromWaypointId, poiTypeFromTemplateKey, buildTemplate } from '../ac/mapping'
+import { QueryError, type Service } from '../service'
+
+export interface ProviderMethods {
+  listResources(query: Record<string, unknown>): Promise<Record<string, unknown>>
+  getResource(id: string, property?: string): Promise<object>
+  setResource(id: string, value: Record<string, unknown>): Promise<void>
+  deleteResource(id: string): Promise<void>
+}
+
+const readOnly = (what: string) => async () => {
+  throw new Error(`${what} from ActiveCaptain are read-only`)
+}
+
+export function waypointsProvider(
+  getService: () => Service | undefined,
+  error: (msg: string) => void
+): ProviderMethods {
+  return {
+    async listResources(query) {
+      const svc = getService()
+      if (!svc) return {}
+      try {
+        return svc.listWaypoints(query ?? {})
+      } catch (e) {
+        // A query without geo must reject: the server drops this provider
+        // from merged lists and Freeboard treats the source as large.
+        if (e instanceof QueryError) throw new Error(e.message)
+        error(`listResources failed: ${(e as Error).message}`)
+        return {}
+      }
+    },
+    async getResource(id) {
+      const acId = acIdFromWaypointId(id)
+      if (!acId) throw new Error(`${id} is not an ActiveCaptain waypoint id`)
+      const svc = getService()
+      if (!svc) throw new Error(`Waypoint ${id} not found`)
+      let wp = svc.waypoint(acId)
+      if (!wp && (await svc.engine.fetchNow(acId))) wp = svc.waypoint(acId)
+      if (!wp) throw new Error(`Waypoint ${id} not found`)
+      return wp
+    },
+    setResource: readOnly('Waypoints'),
+    deleteResource: readOnly('Waypoints')
+  }
+}
+
+export function templatesProvider(getService: () => Service | undefined): ProviderMethods {
+  return {
+    async listResources(query) {
+      const svc = getService()
+      if (!svc) return {}
+      const rt = query?.resourceType
+      if (rt !== undefined && rt !== 'waypoints') return {}
+      return svc.templates()
+    },
+    async getResource(id) {
+      const svc = getService()
+      const t = poiTypeFromTemplateKey(id)
+      if (!svc || !t || !svc.servedTypes().includes(t)) throw new Error(`Template ${id} not found`)
+      return buildTemplate(t, svc.enabledFields(t))
+    },
+    setResource: readOnly('Templates'),
+    deleteResource: readOnly('Templates')
+  }
+}
+
+export const PANEL_URL = '/signalk-activecaptain-structured/panel.html'
+export const WEBAPP_PANEL_URL = '/signalk-activecaptain-structured/index.html'
+
+export function buildManifest(version: string): Record<string, unknown> {
+  return {
+    name: 'ActiveCaptain',
+    description: 'ActiveCaptain points of interest: which types to show, fetch status, pre-fetch areas and fields.',
+    version,
+    apiVersion: '1',
+    requires: ['buttons', 'panels.iframe'],
+    optional: ['windows', 'display', 'nightMode', 'panels.state'],
+    buttons: [
+      {
+        id: 'actcapt-toggle',
+        title: 'ActiveCaptain',
+        slot: 'mapToolbar',
+        icon: 'sailing',
+        action: { type: 'togglePanel', panel: 'actcapt-panel' }
+      }
+    ],
+    panels: [
+      { id: 'actcapt-panel', title: 'ActiveCaptain', type: 'iframe', url: PANEL_URL, lifecycle: 'keepAlive' },
+      { id: 'actcapt-webapp', title: 'ActiveCaptain areas and fields', type: 'iframe', url: WEBAPP_PANEL_URL }
+    ]
+  }
+}
+
+export function manifestProvider(
+  pluginId: string,
+  version: string,
+  isRunning: () => boolean
+): ProviderMethods {
+  return {
+    async listResources() {
+      return isRunning() ? { [pluginId]: buildManifest(version) } : {}
+    },
+    async getResource(id) {
+      if (!isRunning() || id !== pluginId) throw new Error(`No such plotterExtensions resource: ${id}`)
+      return buildManifest(version)
+    },
+    setResource: readOnly('Manifests'),
+    deleteResource: readOnly('Manifests')
+  }
+}

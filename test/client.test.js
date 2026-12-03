@@ -1,0 +1,80 @@
+'use strict'
+// The ActiveCaptain client against recorded response shapes (synthetic values).
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const { AcClient, AcHttpError, AcNetworkError } = require('../plugin/ac/client')
+const { RateLimiter } = require('../plugin/engine/rate')
+
+const fastClock = { now: () => Date.now(), sleep: () => Promise.resolve() }
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function entry(id, poiType, lat, lon, extra = {}) {
+  return { id: String(id), mapLocation: { latitude: lat, longitude: lon }, name: `P${id}`, poiType, reviewSummary: { averageRating: 4, numberOfReviews: 2 }, poiCount: 1, ...extra }
+}
+
+test('listCell splits clusters at higher zoom and keeps points inside the cell', async () => {
+  const calls = []
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push(body)
+    if (body.zoomLevel === 17) {
+      return json({
+        pointsOfInterest: [
+          entry(1, 'Marina', 38.5, -76.5),
+          entry('1431213232111413403', 'Marina', 38.25, -76.96, { poiCount: 2, name: undefined }),
+          entry(3, 'Anchorage', 39.2, -76.5) // outside the cell
+        ]
+      })
+    }
+    // zoom 18 around the cluster: its members plus a neighbour already listed
+    return json({ pointsOfInterest: [entry(10, 'Marina', 38.2499, -76.966), entry(11, 'Business', 38.2501, -76.9655), entry(1, 'Marina', 38.5, -76.5)] })
+  }
+  const c = new AcClient({ userAgent: 'test', limiter: new RateLimiter(3, fastClock), fetch })
+  const got = await c.listCell({ south: 38, north: 39, west: -77, east: -76 })
+  assert.deepEqual(got.map((p) => p.id).sort(), ['1', '10', '11'])
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].zoomLevel, 18)
+  assert.ok(calls[1].north - calls[1].south < 0.01, 'small box around the cluster')
+  assert.equal(c.requests, 2)
+})
+
+test('requests carry an honest User-Agent and JSON headers', async () => {
+  let seen
+  const fetch = async (url, init) => {
+    seen = { url, init }
+    return json({ pointOfInterest: { id: 5, poiType: 'Marina', mapLocation: { latitude: 1, longitude: 1 } } })
+  }
+  const c = new AcClient({ userAgent: 'signalk-activecaptain-structured/1.0', limiter: new RateLimiter(3, fastClock), fetch })
+  await c.getDetail('5')
+  assert.match(seen.url, /\/community\/api\/v1\/points-of-interest\/5\/summary$/)
+  assert.equal(seen.init.headers['User-Agent'], 'signalk-activecaptain-structured/1.0')
+  assert.equal(seen.init.headers.Accept, 'application/json')
+})
+
+test('getDetail: 404 is undefined (deleted on ActiveCaptain)', async () => {
+  const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch: async () => new Response('', { status: 404 }) })
+  assert.equal(await c.getDetail('1'), undefined)
+})
+
+test('429 and 5xx back off and throw a retryable AcHttpError', async () => {
+  const limiter = new RateLimiter(3, fastClock)
+  const c = new AcClient({ userAgent: 't', limiter, fetch: async () => new Response('', { status: 429 }) })
+  await assert.rejects(c.getDetail('1'), (e) => e instanceof AcHttpError && e.status === 429)
+  assert.equal(limiter.getBackoff(), 2000)
+  await assert.rejects(c.getDetail('1'))
+  assert.equal(limiter.getBackoff(), 4000)
+})
+
+test('a network failure is an AcNetworkError', async () => {
+  const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch: async () => { throw new TypeError('fetch failed') } })
+  await assert.rejects(c.listBbox({ south: 0, north: 1, west: 0, east: 1 }), AcNetworkError)
+})
+
+test('a 200 without a record is an error, not a silent success', async () => {
+  const c = new AcClient({ userAgent: 't', limiter: new RateLimiter(3, fastClock), fetch: async () => json({}) })
+  await assert.rejects(c.getDetail('1'), AcHttpError)
+})

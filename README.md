@@ -1,0 +1,71 @@
+# ActiveCaptain Points of Interest for Signal K
+
+Garmin ActiveCaptain marinas, anchorages, bridges, hazards, locks and more, as
+**structured waypoints** on your Signal K chart plotter. Each kind of point has
+its own template, so a marina shows its fuel, dockage, depth and VHF channel as
+proper fields in your units, rather than a block of text.
+
+- Points are **stored on your server**, so they are still there offshore.
+- Areas you look at in the chart plotter are fetched automatically. Pick extra
+  areas to **pre-fetch** before a trip.
+- Choose, per kind of point, **which fields** it shows (rating for marinas but
+  not for bridges, say).
+- Turn whole kinds of points **on or off** for every device on the server.
+
+It replaces `signalk-activecaptain-resources`, which showed the same points as
+notes. Remove or disable that plugin, or every point appears twice.
+
+## Requirements
+
+- Signal K server 2.31 or later recommended (so users with read/write access,
+  not just admins, can change the settings). Node.js 24 or later.
+- [Freeboard-SK](https://github.com/SignalK/freeboard-sk) with structured
+  waypoint templates and area loading of large waypoint sources (the 3.6
+  series). Older chart plotters that only show notes will not show these
+  points.
+- An internet connection to fetch points. Stored points work without one.
+
+## Using it
+
+The plugin is enabled when you install it; there is nothing to configure in the
+server's Plugin Config.
+
+**In Freeboard-SK**, press the **ActiveCaptain** button on the chart toolbar:
+
+- see whether the plugin is online and how much is still being fetched;
+- switch each kind of point on or off (for every device on this server);
+- open **Pre-fetch areas and fields…**.
+
+Your waypoint list shows the points with the rest of your waypoints. Show or
+hide them there as usual.
+
+**The ActiveCaptain web app** (Webapps → ActiveCaptain Points of Interest, or
+from the panel) has two tabs:
+
+- **Pre-fetch areas**: a 1° grid over a map. Click cells (or tick *Drag to
+  select* and drag across them) to fetch them in full and keep them up to date.
+  Each cell shows how much is fetched. You can also set how fast points are
+  fetched, when they are refreshed, and how much disk the store may use.
+- **Fields**: pick a template (Marina, Anchorage, …) and tick the fields its
+  points should carry. Reload Freeboard to see a change.
+
+## Good to know
+
+- Points are fetched politely, one at a time (1 per second by default, at most
+  3), so a newly viewed area fills in over a minute or two.
+- A point is shown only once all of its details are fetched.
+- Points are refreshed when ActiveCaptain shows they changed, and after 90 days
+  at the latest.
+- Lengths and depths follow your Unit Preferences.
+- ActiveCaptain's community API has no published terms for third-party apps,
+  and Garmin can change or block it. Stored points stay available if that
+  happens.
+
+## Data
+
+Point data comes from the Garmin ActiveCaptain community. Reviews and photos
+stay on ActiveCaptain: each point links to its ActiveCaptain page.
+
+## License
+
+MIT

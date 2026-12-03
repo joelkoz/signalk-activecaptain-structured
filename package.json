@@ -1,0 +1,81 @@
+{
+  "name": "signalk-activecaptain-structured",
+  "version": "0.0.1",
+  "description": "ActiveCaptain points of interest as structured waypoints for Signal K, with one template per POI type, an offline store and a chart-plotter settings panel",
+  "main": "plugin/index.js",
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "vite build",
+    "build": "npm run build:server && npm run build:web",
+    "typecheck:web": "tsc -p tsconfig.web.json",
+    "test": "npm run build:server && npm run typecheck:web && node --test \"test/**/*.test.js\"",
+    "test:live": "npm run build:server && node --test \"test-live/**/*.test.js\"",
+    "dev": "vite",
+    "clean": "node -e \"for (const d of ['plugin','public']) require('node:fs').rmSync(d,{recursive:true,force:true})\"",
+    "prepare": "npm run build 1>&2"
+  },
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-webapp",
+    "signalk-category-plotter-extensions",
+    "signalk-category-chart-plotters",
+    "signalk",
+    "activecaptain",
+    "waypoints",
+    "points-of-interest",
+    "freeboard"
+  ],
+  "signalk-plugin-enabled-by-default": true,
+  "signalk": {
+    "displayName": "ActiveCaptain Points of Interest",
+    "appIcon": "assets/icon.png",
+    "screenshots": [],
+    "appstore": {
+      "displayName": "ActiveCaptain Points of Interest",
+      "categories": [
+        "chart-plotters"
+      ],
+      "author": "Joel Kozikowski",
+      "description": "Garmin ActiveCaptain marinas, anchorages, bridges, hazards and more as structured waypoints, with typed fields for each POI type. Points are stored locally so they stay available offshore, and you choose which fields each type shows."
+    },
+    "webapp": {
+      "name": "ActiveCaptain Points of Interest",
+      "description": "Pre-fetch areas and choose fields for ActiveCaptain waypoints",
+      "location": "/signalk-activecaptain-structured/"
+    }
+  },
+  "files": [
+    "plugin",
+    "public",
+    "assets",
+    "docs/screenshots",
+    "CHANGELOG.md"
+  ],
+  "author": "Joel Kozikowski",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joelkoz/signalk-activecaptain-structured.git"
+  },
+  "bugs": {
+    "url": "https://github.com/joelkoz/signalk-activecaptain-structured/issues"
+  },
+  "homepage": "https://github.com/joelkoz/signalk-activecaptain-structured#readme",
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@signalk/server-api": "^2.38.0",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "leaflet": "^1.9.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "signalk-plotterext-bus": "^0.29.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1"
+  }
+}

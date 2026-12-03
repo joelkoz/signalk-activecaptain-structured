@@ -38,41 +38,54 @@ and are stored in the plugin data directory.
 
 ## Repository layout
 
-> Planned layout, before the first code lands. Update this section as modules
-> are created.
-
 ```
 src/
   index.ts        Plugin entry: lifecycle, provider registration, routes.
-                  The only module that touches the Signal K `app` object
-                  directly (others receive narrow interfaces).
-  ac/             ActiveCaptain: client.ts (the ONLY network module),
-                  mapping.ts (raw record → projected waypoint), fields.ts
-                  (field table built from docs/field-catalogue.md).
-  store/          node:sqlite store, the rtree/index backends, query.ts
-                  (one query layer for both backends).
-  engine/         Work queue, rate limiter, refresh, delta coalescing.
-  providers/      waypoints and templates ResourceProvider objects.
-  api/            /plugins/signalk-activecaptain-structured/api/* routes.
-web/              React + Vite: web app and panel entries → public/.
-test/             node --test suites; synthetic fixtures only.
+                  The only module that touches the Signal K `app` object.
+  service.ts      Glue: settings, store, engine, projection, live switch
+                  deltas, query parsing. Providers and routes use it.
+  settings.ts     settings.json validation, load and save.
+  ac/
+    client.ts     The ONLY network module (list cell with cluster split,
+                  detail by id, rate limiting, errors).
+    fields.ts     The curatable field table (must match
+                  docs/field-catalogue.md; a test checks it).
+    mapping.ts    Raw record → normalised values → waypoint / template.
+    types.ts      ActiveCaptain shapes, POI types.
+  store/
+    store.ts      node:sqlite store; rtree/index backends; one query layer.
+    geo.ts        Distances, the 1° cell grid, antimeridian handling.
+  engine/
+    engine.ts     Worker loop, viewed/selected planning, refresh, P0, offline.
+    queue.ts      Priority work queue (P0–P3, nearest the view first).
+    rate.ts       Token pacing, hard cap, backoff.
+    deltas.ts     Coalesced v2 resource deltas.
+  providers/      waypoints, templates and plotterExtensions providers.
+  api/routes.ts   /plugins/signalk-activecaptain-structured/api/* routes.
+web/              React + Vite: index.html (web app: PrefetchTab, FieldsTab)
+                  and panel.html (plotter-extension panel) → public/.
+test/             node --test suites against plugin/ (synthetic fixtures).
+assets/icon.png   App Store icon.
 plugin/, public/  Build output (gitignored, rebuilt by `prepare`).
 ```
 
 ## Build / test / run
 
-Commands are fixed once `package.json` exists; expected:
-
 ```sh
 npm install
 npm run build      # tsc → plugin/, vite → public/
-npm test           # node --test, no network
-npm run test:live  # opt-in: one real list + one detail call; CI never runs it
+npm test           # builds the server, type-checks web/, runs node --test
+npm run test:live  # opt-in: real ActiveCaptain calls
+npm run dev        # vite dev server for web/ (proxies to a server on :3000)
 ```
 
 Requires Node 24 or later (`node:sqlite`). Test against a dedicated Signal K
 dev server instance running a current Freeboard-SK, never a shared or
 production server.
+
+`npm test` never touches the network. `npm run test:live` is an opt-in smoke
+test against the real ActiveCaptain API (one cell list, one detail); CI never
+runs it. Run it sparingly.
 
 ## Engineering rules
 

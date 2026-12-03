@@ -13,7 +13,7 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
   out of the box. Wherever else the field occurs it is optional (off, but the
   user can switch it on).
 - **Found in**: POI types whose sampled records carried the field (2026-12-02
-  sample). The build re-checks this against a wider sample.
+  sample, plus a Lock record checked 2026-12-03).
 
 133 fields. POI types: Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam, Lock.
 
@@ -26,8 +26,8 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | `description` | Description | `pointOfInterest.notes` | notes |  | root | — | Anchorage, BoatRamp, Bridge, Dam, Ferry, Hazard, Inlet, Marina | ActiveCaptain "PoiNotes" become the root `description` (template sets includeDescription) |
 | `type` | POI type | `pointOfInterest.poiType` | text |  | root | — | Anchorage, BoatRamp, Bridge, Business, Dam, Ferry, Hazard, Inlet, Marina | Selects the template: Marina → actcapt:marina |
 | `geometry` | Position | `pointOfInterest.mapLocation` | text |  | root | — | Anchorage, BoatRamp, Bridge, Business, Dam, Ferry, Hazard, Inlet, Marina | feature.geometry Point |
-| `lastModified` | Last updated on ActiveCaptain | `pointOfInterest.dateLastModified` | date-time |  | default | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam | Anchorage, BoatRamp, Bridge, Business, Dam, Ferry, Hazard, Inlet, Marina | Newest of all section dates, so one field answers "how fresh is this?" |
-| `acUrl` | ActiveCaptain page | `pointOfInterest.id` | URL |  | default | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam | Derived link to the POI page, for reviews and photos |
+| `lastModified` | Last updated on ActiveCaptain | `pointOfInterest.dateLastModified` | date-time |  | default | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam, Lock | Anchorage, BoatRamp, Bridge, Business, Dam, Ferry, Hazard, Inlet, Marina, Lock | Newest of all section dates, so one field answers "how fresh is this?" |
+| `acUrl` | ActiveCaptain page | `pointOfInterest.id` | URL |  | default | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam, Lock | Marina, Anchorage, Business, Bridge, Hazard, Inlet, BoatRamp, Ferry, Dam, Lock | Derived link to the POI page, for reviews and photos |
 
 ## Reviews
 
@@ -52,16 +52,16 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 
 | Key | Title | AC source | Kind | Unit category | Status | Default on for | Found in | Note |
 |---|---|---|---|---|---|---|---|---|
-| `vhfChannel` | VHF channel | `contact.vhfChannel` | text |  | default | Marina, Business, Bridge | Bridge, Business, Marina | Free text: "09,16,69" |
-| `phone` | Phone | `contact.phone` | text |  | default | Marina, Business, Bridge | Bridge, Business, Marina |  |
-| `phoneAfterHours` | After-hours contact | `contact.afterHourContact` | text |  | default | Marina, Business, Bridge | Bridge, Business, Marina |  |
-| `email` | Email | `contact.email` | text |  | default | Marina, Business | Bridge, Business, Marina |  |
-| `website` | Website | `contact.website` | URL |  | default | Marina, Business | Bridge, Business, Marina |  |
-| `addressStreet` | Street | `contact.addressStreet` | text |  | optional | — | Bridge, Business, Marina |  |
-| `addressCity` | City | `contact.addressCity` | text |  | optional | — | Bridge, Business, Marina |  |
-| `addressState` | State / region | `contact.addressState` | text |  | optional | — | Bridge, Business, Marina |  |
-| `addressPostcode` | Postcode | `contact.addressZip` | text |  | optional | — | Bridge, Business, Marina |  |
-| `addressCountry` | Country | `contact.addressCountry` | text |  | optional | — | Bridge, Business, Marina | Mixed "US" / "United States" |
+| `vhfChannel` | VHF channel | `contact.vhfChannel` | text |  | default | Marina, Business, Bridge, Lock | Bridge, Business, Marina, Lock | Free text: "09,16,69" |
+| `phone` | Phone | `contact.phone` | text |  | default | Marina, Business, Bridge, Lock | Bridge, Business, Marina, Lock |  |
+| `phoneAfterHours` | After-hours contact | `contact.afterHourContact` | text |  | default | Marina, Business, Bridge, Lock | Bridge, Business, Marina, Lock |  |
+| `email` | Email | `contact.email` | text |  | default | Marina, Business | Bridge, Business, Marina, Lock |  |
+| `website` | Website | `contact.website` | URL |  | default | Marina, Business | Bridge, Business, Marina, Lock |  |
+| `addressStreet` | Street | `contact.addressStreet` | text |  | optional | — | Bridge, Business, Marina, Lock |  |
+| `addressCity` | City | `contact.addressCity` | text |  | optional | — | Bridge, Business, Marina, Lock |  |
+| `addressState` | State / region | `contact.addressState` | text |  | optional | — | Bridge, Business, Marina, Lock |  |
+| `addressPostcode` | Postcode | `contact.addressZip` | text |  | optional | — | Bridge, Business, Marina, Lock |  |
+| `addressCountry` | Country | `contact.addressCountry` | text |  | optional | — | Bridge, Business, Marina, Lock | Mixed "US" / "United States" |
 
 ## Fuel
 

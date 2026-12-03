@@ -1,0 +1,73 @@
+body {
+  background: color-mix(in srgb, Canvas var(--card-alpha), transparent);
+}
+
+.panel {
+  padding: 12px;
+  max-width: 420px;
+}
+
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.on {
+  background: #2e7d32;
+}
+.dot.off {
+  background: #c62828;
+}
+
+.small {
+  font-size: 12px;
+}
+
+h3 {
+  margin: 16px 0 2px;
+  font-size: 14px;
+}
+
+.types {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.types li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.type-name {
+  flex: 1;
+}
+
+.count {
+  min-width: 48px;
+  text-align: right;
+}
+
+.wide {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.attribution {
+  margin-top: 10px;
+}
+
+html.night {
+  filter: sepia(1) saturate(5) hue-rotate(-45deg) brightness(0.55);
+}
