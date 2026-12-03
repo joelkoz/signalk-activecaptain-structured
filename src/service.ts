@@ -21,7 +21,6 @@ import { saveSettings, type Settings } from './settings'
 import { bboxAround, bboxCentre, type Position } from './store/geo'
 import type { GeoQuery, Removed, Store } from './store/store'
 
-export const OLD_PLUGIN_ID = 'signalk-activecaptain-resources'
 /** Areas answered this recently get live serve-switch deltas. */
 export const AREA_LOG_MS = 2 * 3_600_000
 const AREA_LOG_MAX = 200
@@ -38,8 +37,6 @@ export interface ServiceDeps {
   sendDelta: (values: { path: string; value: unknown }[]) => void
   debug: (msg: string) => void
   error: (msg: string) => void
-  /** Is another plugin installed and enabled? (old-plugin warning) */
-  pluginEnabled?: (id: string) => boolean
   now?: () => number
 }
 
@@ -326,14 +323,6 @@ export class Service {
     return removed.length
   }
 
-  oldPluginEnabled(): boolean {
-    try {
-      return this.d.pluginEnabled?.(OLD_PLUGIN_ID) ?? false
-    } catch {
-      return false
-    }
-  }
-
   status(): Record<string, unknown> {
     const e = this.engine.status()
     const counts = this.store.counts()
@@ -353,8 +342,7 @@ export class Service {
       byType: Object.fromEntries(POI_TYPES.map((t) => [t, byType[t] ?? 0])),
       servedTypes: this.settings.servedTypes,
       viewedCells: e.viewedCells,
-      lastError: e.lastError,
-      oldPluginEnabled: this.oldPluginEnabled()
+      lastError: e.lastError
     }
   }
 }

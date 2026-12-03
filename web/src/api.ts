@@ -46,7 +46,6 @@ export interface Status {
   servedTypes: PoiType[]
   viewedCells: string[]
   lastError: string | null
-  oldPluginEnabled: boolean
 }
 
 export interface CellState {
@@ -130,6 +129,23 @@ export const api = {
 export async function patchSettings(fn: (s: Settings) => Settings): Promise<Settings> {
   const { settings } = await api.settings()
   return (await api.saveSettings(fn(settings))).settings
+}
+
+export const OLD_PLUGIN_ID = 'signalk-activecaptain-resources'
+
+/**
+ * Is the plugin this one replaces running? Its notes provider is then
+ * registered, which the public resources API lists (with the user's session).
+ */
+export async function oldPluginActive(): Promise<boolean> {
+  try {
+    const res = await fetch('/signalk/v2/api/resources/notes/_providers', { credentials: 'include' })
+    if (!res.ok) return false
+    const ids = (await res.json()) as unknown
+    return Array.isArray(ids) && ids.includes(OLD_PLUGIN_ID)
+  } catch {
+    return false
+  }
 }
 
 /** Can the signed-in user write settings? (security off counts as yes) */

@@ -55,8 +55,7 @@ function makeService(records, settings = {}) {
     settings: { ...defaultSettings(), ...settings },
     sendDelta: (values) => deltas.push(...values),
     debug: () => {},
-    error: () => {},
-    pluginEnabled: (id) => id === 'signalk-activecaptain-resources'
+    error: () => {}
   })
   return { svc, store, client, world, deltas }
 }
@@ -198,12 +197,11 @@ test('parsePosition / parseBbox accept the server forms', () => {
   assert.equal(parseBbox([0, 5, 1, 4]), undefined)
 })
 
-test('status reports store, queue, backend and the old plugin', () => {
+test('status reports store, queue and backend', () => {
   const { svc } = makeService([])
   const s = svc.status()
   assert.equal(s.storeBackend, 'rtree')
   assert.equal(s.online, true)
-  assert.equal(s.oldPluginEnabled, true)
   assert.equal(s.byType.Lock, 0)
   svc.store.close()
 })

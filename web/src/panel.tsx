@@ -5,7 +5,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ExtensionClient } from 'signalk-plotterext-bus/extension'
 
-import { api, canWrite, formatBytes, formatCount, patchSettings, POI_TYPES, TYPE_LABELS, type PoiType, type Settings, type Status } from './api'
+import { api, canWrite, oldPluginActive, formatBytes, formatCount, patchSettings, POI_TYPES, TYPE_LABELS, type PoiType, type Settings, type Status } from './api'
 import { connectHost, followHostLook } from './host'
 import './theme.css'
 import './panel.css'
@@ -17,6 +17,7 @@ function Panel() {
   const [status, setStatus] = useState<Status>()
   const [settings, setSettings] = useState<Settings>()
   const [writable, setWritable] = useState(false)
+  const [oldPlugin, setOldPlugin] = useState(false)
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)
   const client = useRef<ExtensionClient>(undefined)
@@ -34,6 +35,7 @@ function Panel() {
   useEffect(() => {
     void (async () => {
       setWritable(await canWrite())
+      setOldPlugin(await oldPluginActive())
       try {
         setSettings((await api.settings()).settings)
       } catch (e) {
@@ -95,7 +97,7 @@ function Panel() {
 
   return (
     <div className="panel">
-      {status?.oldPluginEnabled && (
+      {oldPlugin && (
         <div className="banner">
           <b>signalk-activecaptain-resources is also enabled.</b> Every point shows twice: disable or remove it in
           the server's Plugin Config.

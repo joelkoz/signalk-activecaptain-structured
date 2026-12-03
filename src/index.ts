@@ -34,8 +34,6 @@ interface App {
   registerResourceProvider?(p: { type: string; methods: unknown }): void
   setPluginStatus?(msg: string): void
   setPluginError?(msg: string): void
-  pluginsMap?: Record<string, unknown>
-  getPluginOptions?(id: string): { enabled?: boolean } | undefined
 }
 
 export = function activeCaptainPlugin(app: App) {
@@ -66,13 +64,12 @@ export = function activeCaptainPlugin(app: App) {
 
   const updateStatus = () => {
     if (!svc || typeof app.setPluginStatus !== 'function') return
-    const s = svc.status() as { online: boolean; complete: number; queue: { total: number }; oldPluginEnabled: boolean }
+    const s = svc.status() as { online: boolean; complete: number; queue: { total: number } }
     const parts = [
       s.online ? 'Online' : 'Offline, serving stored points',
       `${s.complete.toLocaleString('en-US')} points stored`,
       s.queue.total ? `${s.queue.total} queued` : 'idle'
     ]
-    if (s.oldPluginEnabled) parts.push('signalk-activecaptain-resources is also enabled: points will show twice')
     app.setPluginStatus(parts.join(' · '))
   }
 
@@ -107,8 +104,7 @@ export = function activeCaptainPlugin(app: App) {
         settingsPath,
         sendDelta: (values) => app.handleMessage(PLUGIN_ID, { updates: [{ values }] }, 'v2'),
         debug,
-        error,
-        pluginEnabled: (id) => !!app.pluginsMap?.[id] && app.getPluginOptions?.(id)?.enabled === true
+        error
       })
       registerProviders()
       // The plugin wrapper around handleMessage drops the v2 flag on current
@@ -119,9 +115,6 @@ export = function activeCaptainPlugin(app: App) {
         debug('server drops the v2 flag on plugin deltas; waypoint deltas also reach the v1 data model')
       }
       svc.start()
-      if (svc.oldPluginEnabled()) {
-        error('signalk-activecaptain-resources is also enabled: ActiveCaptain points will appear twice')
-      }
       statusTimer = setInterval(updateStatus, STATUS_INTERVAL_MS)
       statusTimer.unref?.()
       updateStatus()

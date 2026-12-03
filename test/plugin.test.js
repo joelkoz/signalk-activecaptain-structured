@@ -21,9 +21,7 @@ function fakeApp(dir) {
     registerResourceProvider: (p) => {
       providers[p.type] = p.methods
     },
-    setPluginStatus: () => {},
-    pluginsMap: {},
-    getPluginOptions: () => ({})
+    setPluginStatus: () => {}
   }
 }
 

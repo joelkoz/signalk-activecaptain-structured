@@ -382,7 +382,7 @@ every device.
 
 | Method + path | Access | Use |
 |---|---|---|
-| `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type, old-plugin warning |
+| `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type |
 | `GET /settings` · `PUT /settings` | `readonly` · `readwrite` | the §7.1 document (validated; unknown keys rejected) |
 | `GET /cells?bbox=…` | `readonly` | cells in view with state, counts, age, progress |
 | `POST /cells/:id/refresh` | `readwrite` | §5.6 Refresh now |
@@ -444,13 +444,16 @@ quantities with Signal K units.
 
 ## 11. Migration from signalk-activecaptain-resources
 
-No user data to convert: the old plugin stored nothing. On start and in
-`/status`, the plugin checks whether the old plugin is installed and enabled
-(the server's plugin list) and, if so, warns in the panel, the web app and the
-server log that every point will appear twice and how to remove it. The README
-states the minimum Freeboard-SK version (the first release with
-SignalK/freeboard-sk#1442) and
-explains that notes-only clients will not show these points.
+No user data to convert: the old plugin stored nothing. The panel and the web
+app check whether the old plugin is running by asking the public resources API
+which `notes` providers are registered
+(`GET /signalk/v2/api/resources/notes/_providers`, with the user's session). If
+`signalk-activecaptain-resources` is listed, they show a banner saying every
+point will appear twice and how to remove it. (The plugin cannot check this
+itself: the server's plugin map is internal, and the shared plugin CI rejects
+using it.) The README states the minimum Freeboard-SK version (the first
+release with SignalK/freeboard-sk#1442) and explains that notes-only clients
+will not show these points.
 
 ## 12. Engineering rules
 

@@ -3,7 +3,7 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { api, canWrite, type Limits, type Settings, type Status } from './api'
+import { api, canWrite, oldPluginActive, type Limits, type Settings, type Status } from './api'
 import { connectHost, followHostLook } from './host'
 import { PrefetchTab } from './PrefetchTab'
 import { FieldsTab } from './FieldsTab'
@@ -18,6 +18,7 @@ function App() {
   const [limits, setLimits] = useState<Limits>()
   const [status, setStatus] = useState<Status>()
   const [writable, setWritable] = useState(false)
+  const [oldPlugin, setOldPlugin] = useState(false)
   const [error, setError] = useState<string>()
 
   const loadStatus = useCallback(async () => {
@@ -31,6 +32,7 @@ function App() {
   useEffect(() => {
     void (async () => {
       setWritable(await canWrite())
+      setOldPlugin(await oldPluginActive())
       try {
         const s = await api.settings()
         setSettings(s.settings)
@@ -66,7 +68,7 @@ function App() {
           </button>
         </nav>
       </header>
-      {status?.oldPluginEnabled && (
+      {oldPlugin && (
         <div className="banner">
           <b>signalk-activecaptain-resources is also enabled.</b> Every ActiveCaptain point appears twice on the
           chart. Disable or remove it in the server's Plugin Config.
