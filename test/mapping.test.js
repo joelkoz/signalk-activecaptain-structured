@@ -173,3 +173,9 @@ test('websites: only http(s), never another scheme', () => {
   r.contact.website = 'mailto:a@b.c'
   assert.ok(!('website' in m.normalize(r).values))
 })
+
+test('websites: a bare host with a port keeps its port', () => {
+  const r = rec.marina()
+  r.contact.website = 'www.example.org:8080/path'
+  assert.equal(m.normalize(r).values.website, 'https://www.example.org:8080/path')
+})

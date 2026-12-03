@@ -243,3 +243,21 @@ test('moving the view drops P1 work elsewhere unless its cell is selected', () =
   assert.deepEqual(q.depthByPriority().slice(0, 3), [0, 1, 1], 'selected cell work now P2; new view list at P1')
   svc.store.close()
 })
+
+test('removals outside viewed areas send no null delta', async () => {
+  const far = rec.simple(66, 'Marina', 10.5, 20.5)
+  const { svc, deltas, world } = makeService([rec.marina(), far], { cells: ['10_20'] })
+  svc.start()
+  svc.listWaypoints(HERE)
+  await until(() => svc.status().complete === 2)
+  await new Promise((r) => setTimeout(r, 1100))
+  deltas.length = 0
+  world.delete('66')
+  world.delete('900001')
+  svc.refreshCell('10_20')
+  svc.refreshCell('38_-77')
+  await until(() => svc.status().complete === 0)
+  await new Promise((r) => setTimeout(r, 1100))
+  assert.deepEqual(deltas, [{ path: 'resources.waypoints.ac-900001', value: null }])
+  await svc.stop()
+})

@@ -63,6 +63,8 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
   }, [info, fields])
 
   const pending = useRef<(() => Promise<void>) | undefined>(undefined)
+  // Saves run one after another, so two never interleave their read-modify-write.
+  const chain = useRef<Promise<void>>(Promise.resolve())
 
   // Saves now whatever is waiting (before the template changes, so a quick
   // switch never loses the previous template's change).
@@ -71,7 +73,8 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
     saveTimer.current = undefined
     const run = pending.current
     pending.current = undefined
-    return run ? run() : Promise.resolve()
+    if (run) chain.current = chain.current.then(run)
+    return chain.current
   }
 
   const persist = (next: Set<string>) => {
@@ -92,8 +95,9 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
     saveTimer.current = setTimeout(() => void flush(), 500)
   }
 
-  const chooseType = (t: PoiType) => {
-    void flush()
+  const chooseType = async (t: PoiType) => {
+    // Wait for the save, so the new template's view starts from saved settings.
+    await flush()
     setType(t)
   }
 
@@ -151,7 +155,7 @@ export function FieldsTab({ settings, writable, onSettings }: Props) {
       <div className="fields-head">
         <label>
           Template{' '}
-          <select value={type} onChange={(e) => chooseType(e.target.value as PoiType)}>
+          <select value={type} onChange={(e) => void chooseType(e.target.value as PoiType)}>
             {info.types.map((t) => (
               <option key={t.type} value={t.type}>
                 {t.label}

@@ -168,6 +168,7 @@ export class AcClient {
     }
     // Clusters left at the highest zoom (points at the same spot): their
     // members could not be listed, so callers must not treat them as gone.
+    // The kept box is the zoom-18 size, wider than needed on purpose.
     const unresolved = clusters.map((c) => {
       const { latitude: lat, longitude: lon } = c.mapLocation
       const h = CLUSTER_HALF_DEG

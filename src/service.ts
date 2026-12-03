@@ -19,7 +19,7 @@ import { Engine } from './engine/engine'
 import type { RateLimiter } from './engine/rate'
 import { saveSettings, type Settings } from './settings'
 import { bboxAround, bboxCentre, type Position } from './store/geo'
-import type { GeoQuery, Store } from './store/store'
+import type { GeoQuery, Removed, Store } from './store/store'
 
 export const OLD_PLUGIN_ID = 'signalk-activecaptain-resources'
 /** Areas answered this recently get live serve-switch deltas. */
@@ -105,13 +105,8 @@ export class Service {
       store: d.store,
       client: d.client,
       getSettings: () => this.settings,
-      onPoint: (acId, t) => this.pointChanged(acId, t),
-      onRemoved: (ids) => {
-        for (const id of ids) {
-          this.normCache.delete(id)
-          this.deltas.push(waypointId(id), null)
-        }
-      },
+      onPoint: (acId, t, lat, lon) => this.pointChanged(acId, t, lat, lon),
+      onRemoved: (removed) => this.removed(removed),
       debug: d.debug,
       error: d.error,
       now: this.now
@@ -188,13 +183,19 @@ export class Service {
    * servers that drop the delta's v2 flag every delta lands in the v1 data
    * model, which is never pruned.
    */
-  private pointChanged(acId: string, t: PoiType): void {
+  private pointChanged(acId: string, t: PoiType, lat: number, lon: number): void {
     this.normCache.delete(acId)
-    if (!this.settings.servedTypes.includes(t)) return
-    const e = this.normalized(acId)
-    if (!e || !this.inRecentArea(e.n.lat, e.n.lon)) return
-    const wp = this.waypoint(acId, e.fetchedAt)
+    if (!this.settings.servedTypes.includes(t) || !this.inRecentArea(lat, lon)) return
+    const wp = this.waypoint(acId)
     if (wp) this.deltas.push(waypointId(acId), wp)
+  }
+
+  /** Deleted points: a null delta where a client may be showing them (same gate). */
+  private removed(removed: readonly Removed[]): void {
+    for (const r of removed) {
+      this.normCache.delete(r.acId)
+      if (this.inRecentArea(r.lat, r.lon)) this.deltas.push(waypointId(r.acId), null)
+    }
   }
 
   private inRecentArea(lat: number, lon: number): boolean {
@@ -239,6 +240,7 @@ export class Service {
     // Projection runs on the event loop: answer at most the nearest MAX_RESULTS.
     q.limit = Math.min(q.limit ?? MAX_RESULTS, MAX_RESULTS)
     const rows = this.store.query(q) ?? []
+    if (rows.length === MAX_RESULTS) this.d.debug(`query answered with the nearest ${MAX_RESULTS} points (cap)`)
     // A viewed area: queue its cells, remember it for live switch deltas.
     let area: Bbox | undefined
     let centre: Position | undefined
@@ -320,10 +322,7 @@ export class Service {
   /** Deletes everything outside the selected cells. */
   clearViewed(): number {
     const removed = this.store.clearViewed(new Set(this.settings.cells))
-    for (const id of removed) {
-      this.normCache.delete(id)
-      this.deltas.push(waypointId(id), null)
-    }
+    this.removed(removed)
     return removed.length
   }
 

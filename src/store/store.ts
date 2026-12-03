@@ -52,13 +52,20 @@ export interface CellRow {
   complete: number
 }
 
+/** A deleted complete point and where it was (for gating its null delta). */
+export interface Removed {
+  acId: string
+  lat: number
+  lon: number
+}
+
 export interface IndexResult {
   /** Ids that need a detail fetch (new, or listed but never completed). */
   needDetail: string[]
   /** Complete ids whose list signature changed (refresh). */
   changed: string[]
-  /** Complete ids gone from the list (deleted locally). */
-  removed: string[]
+  /** Complete points gone from the list (deleted locally). */
+  removed: Removed[]
   /** Points kept although the list did not return them (suspicious list). */
   kept: number
 }
@@ -268,14 +275,14 @@ export class Store {
       const missingComplete = missing.filter((r) => r.state === 'complete').length
       const suspicious =
         listed.length === 0
-          ? completeHere > 0
+          ? missingComplete > 0
           : missingComplete > 10 && missingComplete > completeHere / 2
       if (suspicious) {
         result.kept = missing.length
       } else {
         for (const r of missing) {
           this.deletePoiTx(r.ac_id)
-          if (r.state === 'complete') result.removed.push(r.ac_id)
+          if (r.state === 'complete') result.removed.push({ acId: r.ac_id, lat: r.lat, lon: r.lon })
         }
       }
       this.stmt(
@@ -292,7 +299,9 @@ export class Store {
     const blob = gzipSync(JSON.stringify(raw))
     // A new row gets the cell of its position; an existing row keeps the cell
     // it was listed in, so the next list of that cell finds it.
-    const cell = cellId(n.lat, n.lon)
+    const own = cellId(n.lat, n.lon)
+    const stored = (this.stmt('SELECT cell FROM poi WHERE ac_id = ?').get(n.id) as { cell: string } | undefined)?.cell
+    const cell = stored && nearCell(stored, n.lat, n.lon) ? stored : own
     const modified = typeof n.values.lastModified === 'string' ? n.values.lastModified : null
     this.tx(() => {
       this.stmt(
@@ -300,7 +309,7 @@ export class Store {
          VALUES (?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
          ON CONFLICT(ac_id) DO UPDATE SET
            poi_type = excluded.poi_type, name = excluded.name, lat = excluded.lat, lon = excluded.lon,
-           state = 'complete', stale = 0, raw = excluded.raw,
+           cell = excluded.cell, state = 'complete', stale = 0, raw = excluded.raw,
            ac_modified = excluded.ac_modified, fetched_at = excluded.fetched_at`
       ).run(n.id, n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
       if (this.backend === 'rtree') {
@@ -319,13 +328,15 @@ export class Store {
     this.stmt('DELETE FROM poi WHERE ac_id = ?').run(acId)
   }
 
-  /** Deletes a point; returns true when it was complete (served). */
-  deletePoi(acId: string): boolean {
+  /** Deletes a point; returns it when it was complete (served). */
+  deletePoi(acId: string): Removed | undefined {
     return this.tx(() => {
-      const r = this.stmt('SELECT state FROM poi WHERE ac_id = ?').get(acId) as { state: string } | undefined
-      if (!r) return false
+      const r = this.stmt('SELECT state, lat, lon FROM poi WHERE ac_id = ?').get(acId) as
+        | { state: string; lat: number; lon: number }
+        | undefined
+      if (!r) return undefined
       this.deletePoiTx(acId)
-      return r.state === 'complete'
+      return r.state === 'complete' ? { acId, lat: r.lat, lon: r.lon } : undefined
     })
   }
 
@@ -395,29 +406,38 @@ export class Store {
 
   // ---- queries (one layer, two candidate strategies) ----
 
+  /** The SQL and parameters for one box's candidates on this backend. */
+  private candidateQuery(b: Bbox, types: readonly PoiType[]): { sql: string; params: (string | number)[] } {
+    const typeList = types.map(() => '?').join(',')
+    // The R*Tree stores float32 boxes, rounded outward: use it only as an
+    // overlap prefilter, then apply the same exact test as the index backend.
+    // CROSS JOIN and the unary + keep the planner on the spatial index; the
+    // (state, poi_type) index would otherwise win and scan every point.
+    const exact = [b.west, b.east, b.south, b.north]
+    if (this.backend === 'rtree') {
+      return {
+        sql: `SELECT p.ac_id, p.poi_type, p.lat, p.lon, p.fetched_at FROM poi_rtree r
+              CROSS JOIN poi p ON p.rid = r.id
+              WHERE r.max_lon >= ? AND r.min_lon <= ? AND r.max_lat >= ? AND r.min_lat <= ?
+                AND p.lon >= ? AND p.lon <= ? AND p.lat >= ? AND p.lat <= ?
+                AND +p.state = 'complete' AND +p.poi_type IN (${typeList})`,
+        params: [b.west - EPS, b.east + EPS, b.south - EPS, b.north + EPS, ...exact, ...types]
+      }
+    }
+    return {
+      sql: `SELECT ac_id, poi_type, lat, lon, fetched_at FROM poi
+            WHERE lon >= ? AND lon <= ? AND lat >= ? AND lat <= ?
+              AND +state = 'complete' AND +poi_type IN (${typeList})`,
+      params: [...exact, ...types]
+    }
+  }
+
   private candidates(boxes: readonly Bbox[], types: readonly PoiType[]): StoredPoi[] {
     if (!types.length) return []
-    const typeList = types.map(() => '?').join(',')
     const out: StoredPoi[] = []
     for (const b of boxes) {
-      // The R*Tree stores float32 boxes, rounded outward: use it only as an
-      // overlap prefilter, then apply the same exact test as the index backend.
-      const sql =
-        this.backend === 'rtree'
-          ? `SELECT p.ac_id, p.poi_type, p.lat, p.lon, p.fetched_at FROM poi_rtree r
-             JOIN poi p ON p.rid = r.id
-             WHERE r.max_lon >= ? AND r.min_lon <= ? AND r.max_lat >= ? AND r.min_lat <= ?
-               AND p.lon >= ? AND p.lon <= ? AND p.lat >= ? AND p.lat <= ?
-               AND p.state = 'complete' AND p.poi_type IN (${typeList})`
-          : `SELECT ac_id, poi_type, lat, lon, fetched_at FROM poi
-             WHERE lon >= ? AND lon <= ? AND lat >= ? AND lat <= ?
-               AND state = 'complete' AND poi_type IN (${typeList})`
-      const exact = [b.west, b.east, b.south, b.north]
-      const params =
-        this.backend === 'rtree'
-          ? [b.west - EPS, b.east + EPS, b.south - EPS, b.north + EPS, ...exact]
-          : exact
-      const rows = this.stmt(sql).all(...params, ...types) as {
+      const { sql, params } = this.candidateQuery(b, types)
+      const rows = this.stmt(sql).all(...params) as {
         ac_id: string
         poi_type: PoiType
         lat: number
@@ -429,6 +449,14 @@ export class Store {
       }
     }
     return out
+  }
+
+  /** The query plan of a geo candidate query (a test guards the index choice). */
+  explainCandidates(): string {
+    const { sql, params } = this.candidateQuery({ west: 0, east: 1, south: 0, north: 1 }, ['Marina'])
+    return (this.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[])
+      .map((r) => r.detail)
+      .join(' | ')
   }
 
   /**
@@ -507,38 +535,40 @@ export class Store {
    * Over the cap, evicts complete points outside the selected cells, least
    * recently served first. Returns the evicted ids.
    */
-  evict(capBytes: number, selectedCells: ReadonlySet<string>): string[] {
-    const evicted: string[] = []
+  evict(capBytes: number, selectedCells: ReadonlySet<string>): Removed[] {
+    const evicted: Removed[] = []
     let guard = 0
     while (this.usedBytes() > capBytes && guard++ < 1000) {
       const victims = this.stmt(
-        `SELECT ac_id FROM poi WHERE state = 'complete'
+        `SELECT ac_id, lat, lon FROM poi WHERE state = 'complete'
            AND cell NOT IN (SELECT value FROM json_each(?))
          ORDER BY COALESCE(last_served_at, 0), fetched_at LIMIT 500`
-      ).all(JSON.stringify([...selectedCells])) as { ac_id: string }[]
+      ).all(JSON.stringify([...selectedCells])) as { ac_id: string; lat: number; lon: number }[]
       if (!victims.length) break
       this.tx(() => {
         for (const v of victims) this.deletePoiTx(v.ac_id)
       })
-      evicted.push(...victims.map((v) => v.ac_id))
+      evicted.push(...victims.map((v) => ({ acId: v.ac_id, lat: v.lat, lon: v.lon })))
       this.db.exec('PRAGMA incremental_vacuum')
     }
     return evicted
   }
 
   /** Deletes everything outside the selected cells. Returns deleted complete ids. */
-  clearViewed(selectedCells: ReadonlySet<string>): string[] {
-    const removed: string[] = []
+  clearViewed(selectedCells: ReadonlySet<string>): Removed[] {
+    const removed: Removed[] = []
     this.tx(() => {
-      const rows = this.stmt('SELECT ac_id, cell, state FROM poi').all() as {
+      const rows = this.stmt('SELECT ac_id, cell, state, lat, lon FROM poi').all() as {
         ac_id: string
         cell: string
         state: string
+        lat: number
+        lon: number
       }[]
       for (const r of rows) {
         if (selectedCells.has(r.cell)) continue
         this.deletePoiTx(r.ac_id)
-        if (r.state === 'complete') removed.push(r.ac_id)
+        if (r.state === 'complete') removed.push({ acId: r.ac_id, lat: r.lat, lon: r.lon })
       }
       const cells = this.stmt('SELECT cell_id FROM cell').all() as { cell_id: string }[]
       for (const c of cells) {
@@ -557,3 +587,14 @@ function decodeRaw(b: Uint8Array): AcDetail {
 function cmpId(a: string, b: string): number {
   return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)
 }
+
+/** Is a position inside a cell, or within a small border of it? */
+function nearCell(id: string, lat: number, lon: number): boolean {
+  const m = /^(-?\d+)_(-?\d+)$/.exec(id)
+  if (!m) return false
+  const south = Number(m[1])
+  const west = Number(m[2])
+  const pad = 0.05
+  return lat >= south - pad && lat <= south + 1 + pad && lon >= west - pad && lon <= west + 1 + pad
+}
+

@@ -9,7 +9,7 @@ import { AcHttpError, AcNetworkError, type AcClient } from '../ac/client'
 import { normalize } from '../ac/mapping'
 import { isPoiType, type Bbox, type PoiType } from '../ac/types'
 import type { Settings } from '../settings'
-import type { Store } from '../store/store'
+import type { Removed, Store } from '../store/store'
 import { cellBbox, cellCentre, nearestCells, type Position } from '../store/geo'
 import { WorkQueue, itemKey, type Priority, type WorkItem } from './queue'
 import { sleep } from './rate'
@@ -31,9 +31,9 @@ export interface EngineDeps {
   client: AcClient
   getSettings: () => Settings
   /** A point was saved (new or refreshed). */
-  onPoint: (acId: string, poiType: PoiType) => void
+  onPoint: (acId: string, poiType: PoiType, lat: number, lon: number) => void
   /** Complete points were deleted (gone from ActiveCaptain, or evicted). */
-  onRemoved: (acIds: string[]) => void
+  onRemoved: (removed: Removed[]) => void
   debug: (msg: string) => void
   error: (msg: string) => void
   now?: () => number
@@ -374,18 +374,20 @@ export class Engine {
     this.activity = `fetching ${item.acId}`
     const raw = await this.d.client.getDetail(item.acId, this.abort.signal)
     if (!raw) {
-      if (this.d.store.deletePoi(item.acId)) this.d.onRemoved([item.acId])
+      const gone = this.d.store.deletePoi(item.acId)
+      if (gone) this.d.onRemoved([gone])
       this.settleP0(item.acId, false)
       return
     }
     const n = normalize(raw)
     if (!n || n.id !== item.acId) {
-      if (this.d.store.deletePoi(item.acId)) this.d.onRemoved([item.acId])
+      const gone = this.d.store.deletePoi(item.acId)
+      if (gone) this.d.onRemoved([gone])
       this.settleP0(item.acId, false)
       return
     }
     this.d.store.saveComplete(n, raw, this.now())
-    this.d.onPoint(n.id, n.poiType)
+    this.d.onPoint(n.id, n.poiType, n.lat, n.lon)
     this.settleP0(item.acId, true)
     if (++this.savesSinceEvict >= EVICT_EVERY_SAVES) this.evictIfNeeded()
   }

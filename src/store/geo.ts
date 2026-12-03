@@ -117,32 +117,55 @@ function intersects(la: number, lo: number, area: Bbox): boolean {
 }
 
 /**
- * The `max` cells of an area nearest a position, found by walking outward
- * from the position's cell (so a huge area never enumerates far corners).
+ * The `max` cells of an area nearest a position. An area of up to 400 cells
+ * (every chart-plotter view) is sorted exactly; a bigger one is walked
+ * outward from the position's cell, so it never enumerates far corners.
  */
 export function nearestCells(area: Bbox, centre: Position, max: number): string[] {
-  const [cla, clo] = cellId(centre.latitude, centre.longitude).split('_').map(Number)
-  const found: { id: string; d: number }[] = []
-  for (let r = 0; r <= 180 && found.length < max; r++) {
-    const ring: { id: string; d: number }[] = []
-    for (let dla = -r; dla <= r; dla++) {
-      for (let dlo = -r; dlo <= r; dlo++) {
-        if (Math.max(Math.abs(dla), Math.abs(dlo)) !== r) continue
-        const la = cla + dla
-        if (la < -90 || la > 89) continue
-        const lo = Math.floor(wrapLon(clo + dlo))
-        if (!intersects(la, lo, area)) continue
-        const id = `${la}_${lo}`
-        if (found.some((f) => f.id === id) || ring.some((f) => f.id === id)) continue
-        ring.push({ id, d: haversine(centre.latitude, centre.longitude, la + 0.5, lo + 0.5) })
-      }
-    }
-    ring.sort((a, b) => a.d - b.d)
-    found.push(...ring)
+  const dist = (id: string) => {
+    const [la, lo] = id.split('_').map(Number)
+    return haversine(centre.latitude, centre.longitude, la + 0.5, lo + 0.5)
   }
-  return found
-    .sort((a, b) => a.d - b.d)
-    .slice(0, max)
-    .map((f) => f.id)
+  const byDistance = (ids: Iterable<string>) =>
+    [...ids]
+      .map((id) => ({ id, d: dist(id) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, max)
+      .map((x) => x.id)
+
+  const all = cellsForBbox(area, 401).filter((id) => {
+    const [la, lo] = id.split('_').map(Number)
+    return intersects(la, lo, area)
+  })
+  if (all.length <= 400) return byDistance(all)
+
+  const [cla, clo] = cellId(centre.latitude, centre.longitude).split('_').map(Number)
+  const found = new Set<string>()
+  let extra = 1 // one more ring after `max` is reached: a diagonal is farther than the next ring's sides
+  for (let r = 0; r <= 180; r++) {
+    for (const [dla, dlo] of ring(r)) {
+      const la = cla + dla
+      if (la < -90 || la > 89) continue
+      const lo = Math.floor(wrapLon(clo + dlo))
+      if (intersects(la, lo, area)) found.add(`${la}_${lo}`)
+    }
+    if (found.size >= max && extra-- <= 0) break
+  }
+  return byDistance(found)
 }
 
+/** The offsets on the perimeter of the square ring at Chebyshev distance r. */
+function* ring(r: number): Generator<[number, number]> {
+  if (r === 0) {
+    yield [0, 0]
+    return
+  }
+  for (let d = -r; d <= r; d++) {
+    yield [-r, d]
+    yield [r, d]
+  }
+  for (let d = -r + 1; d <= r - 1; d++) {
+    yield [d, -r]
+    yield [d, r]
+  }
+}

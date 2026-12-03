@@ -109,7 +109,7 @@ test('indexCell: new, changed and removed ids', () => {
   assert.equal(s.getState('1').stale, 1)
   // relist without 1: removed (it was complete)
   r = s.indexCell(cell, [p('2', 'B'), p('3', 'C')], 40)
-  assert.deepEqual(r.removed, ['1'])
+  assert.deepEqual(r.removed, [{ acId: '1', lat: 38.5, lon: -76.5 }])
   assert.equal(s.getState('1'), undefined)
   assert.equal(s.getCell(cell).listedAt, 40)
   assert.equal(s.getCell(cell).indexed, 2)
@@ -163,7 +163,7 @@ test('evict removes least recently served points outside selected cells', () => 
   const before = s.usedBytes()
   const evicted = s.evict(Math.floor(before / 2), new Set(['10_30']))
   assert.ok(evicted.length > 0)
-  for (const id of evicted) assert.ok(Number(id) > 150, 'selected cell kept')
+  for (const e of evicted) assert.ok(Number(e.acId) > 150, 'selected cell kept')
   s.close()
 })
 
@@ -173,7 +173,7 @@ test('clearViewed keeps selected cells only', () => {
     const raw = rec.simple(id, 'Marina', lat, 30.5)
     s.saveComplete(normalize(raw), raw, 1)
   }
-  assert.deepEqual(s.clearViewed(new Set(['10_30'])), ['2'])
+  assert.deepEqual(s.clearViewed(new Set(['10_30'])).map((r) => r.acId), ['2'])
   assert.equal(s.counts().complete, 1)
   s.close()
 })
@@ -213,7 +213,7 @@ test('a suspicious list never deletes stored points', () => {
   assert.equal(s.counts().complete, 30)
   // a few missing: those go
   r = s.indexCell(cell, listed.slice(0, 27), 4)
-  assert.deepEqual(r.removed.sort(), ['28', '29', '30'])
+  assert.deepEqual(r.removed.map((x) => x.acId).sort(), ['28', '29', '30'])
   assert.equal(s.getCell(cell).lastError, null)
   s.close()
 })
@@ -226,12 +226,9 @@ test('points inside an unresolved cluster box are kept', () => {
     s.saveComplete(normalize(raw), raw, 1)
   }
   const keep = (lat) => lat > 10.8
-  const r = s.indexCell(cell, [], 2, keep)
-  // empty list → suspicious anyway; now with one listed:
-  const r2 = s.indexCell(cell, [{ id: '3', poiType: 'Marina', name: 'n', lat: 10.1, lon: 20.1, rating: 0, reviewCount: 0 }], 3, keep)
-  assert.deepEqual(r2.removed, ['1'])
+  const r = s.indexCell(cell, [{ id: '3', poiType: 'Marina', name: 'n', lat: 10.1, lon: 20.1, rating: 0, reviewCount: 0 }], 3, keep)
+  assert.deepEqual(r.removed.map((x) => x.acId), ['1'])
   assert.ok(s.getState('2'), 'kept inside the cluster box')
-  void r
   s.close()
 })
 
@@ -269,6 +266,7 @@ test('evict reaches unselected points behind many unserved selected ones', () =>
   s.markServed(outside, 10_000_000)
   const evicted = s.evict(1, new Set(['10_20']))
   assert.equal(evicted.length, 300)
+  assert.ok(evicted.every((e) => e.lat === 30.5))
   assert.equal(s.counts().complete, 2100)
   s.close()
 })
@@ -306,4 +304,64 @@ test('cell ids: one canonical form; nearest cells walk outward', () => {
   // across the antimeridian
   const am = geo.nearestCells({ west: 179, south: 0, east: -179, north: 1 }, { latitude: 0.5, longitude: 180 }, 9)
   assert.deepEqual(am.sort(), ['0_-180', '0_179'])
+})
+
+test('the geo index leads every candidate query (never the state/type index)', () => {
+  for (const backend of ['rtree', 'index']) {
+    const s = new Store({ path: ':memory:', forceBackend: backend === 'index' ? 'index' : undefined })
+    const plan = s.explainCandidates()
+    assert.ok(!/poi_state_type/.test(plan), `${backend}: ${plan}`)
+    if (backend === 'index') assert.match(plan, /poi_geo/)
+    else assert.match(plan, /SCAN r VIRTUAL TABLE INDEX \d+:[^ ]*D/)
+    s.close()
+  }
+})
+
+test('an empty list whose only points sit in an unresolved cluster is not an error', () => {
+  const s = new Store({ path: ':memory:' })
+  const raw = rec.simple(1, 'Marina', 10.5, 20.5)
+  s.saveComplete(normalize(raw), raw, 1)
+  const r = s.indexCell('10_20', [], 2, () => true)
+  assert.deepEqual(r.removed, [])
+  assert.equal(r.kept, 0)
+  assert.equal(s.getCell('10_20').lastError, null)
+  s.close()
+})
+
+test('the deletion guard: 10 missing go, 11 of 20 are kept', () => {
+  for (const [missing, expectRemoved] of [[10, 10], [11, 0]]) {
+    const s = new Store({ path: ':memory:' })
+    const listed = []
+    for (let i = 1; i <= 20; i++) {
+      const raw = rec.simple(i, 'Marina', 10.5, 20.5)
+      s.saveComplete(normalize(raw), raw, 1)
+      listed.push({ id: String(i), poiType: 'Marina', name: `Marina ${i}`, lat: 10.5, lon: 20.5, rating: 3, reviewCount: 1 })
+    }
+    s.indexCell('10_20', listed, 1)
+    const r = s.indexCell('10_20', listed.slice(missing), 2)
+    assert.equal(r.removed.length, expectRemoved, `${missing} missing`)
+    s.close()
+  }
+})
+
+test('a point that moved far from its listed cell is re-homed on refresh', () => {
+  const s = new Store({ path: ':memory:' })
+  const raw = rec.simple(8, 'Marina', 10.5, 20.5)
+  s.saveComplete(normalize(raw), raw, 1)
+  assert.equal(s.getState('8').cell, '10_20')
+  const moved = rec.simple(8, 'Marina', 12.5, 20.5)
+  s.saveComplete(normalize(moved), moved, 2)
+  assert.equal(s.getState('8').cell, '12_20')
+  s.close()
+})
+
+test('nearestCells is fast for a small view and exact at high latitude', () => {
+  const area = geo.bboxAround({ latitude: 25, longitude: -80.5 }, 5000)
+  const t0 = performance.now()
+  for (let i = 0; i < 200; i++) geo.nearestCells(area, { latitude: 25, longitude: -80.5 }, 9)
+  assert.ok((performance.now() - t0) / 200 < 2, 'well under 2 ms a call')
+  assert.deepEqual(geo.nearestCells(area, { latitude: 25, longitude: -80.5 }, 9).sort(), ['24_-81', '25_-81'])
+  const world = { west: -180, south: -90, east: 180, north: 90 }
+  const near = geo.nearestCells(world, { latitude: 70.2, longitude: 0.5 }, 6)
+  assert.ok(near.includes('70_-2') && near.includes('70_2'), near.join(' '))
 })

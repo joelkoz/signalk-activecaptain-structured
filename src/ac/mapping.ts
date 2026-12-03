@@ -164,8 +164,9 @@ function readField(def: FieldDef, section: AcSection, acId: string): FieldValue 
       const v = raw.trim()
       if (!v || /\s/.test(v)) return undefined
       // Community-edited: only web links, never another scheme (javascript:).
+      // A bare host (with or without :port) gets https://.
       if (/^https?:\/\//i.test(v)) return v
-      if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return undefined
+      if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v)) return undefined
       return `https://${v}`
     }
   }
