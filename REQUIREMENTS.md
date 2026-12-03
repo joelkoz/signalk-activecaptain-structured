@@ -512,8 +512,8 @@ list and one detail call) that CI does not run.
 9. Read-only user: status visible, switches disabled, writes 403.
 
 **Platform (CI):** the shared Signal K `plugin-ci` workflow runs the suite on
-Node 24 on Linux x64, macOS arm64 and Windows (the store tests create the
-R*Tree table there). Linux arm64 was checked by hand (Docker, 2026-12-03).
+Node 24 on Linux x64, Linux arm64, macOS and Windows (the store tests create
+the R*Tree table on each), and scans for internal or deprecated server APIs.
 
 ## 14. Repository and publishing
 
