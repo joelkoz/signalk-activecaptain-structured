@@ -439,29 +439,53 @@ test('a store written under another schema is deleted on open and starts empty',
       'CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)',
       `INSERT INTO meta VALUES ('schema', '2'), ('backend', 'rtree')`
     ],
-    'no meta': ['CREATE TABLE poi (rid INTEGER PRIMARY KEY, ac_id TEXT)', `INSERT INTO poi (ac_id) VALUES ('77')`]
+    'no meta': ['CREATE TABLE poi (rid INTEGER PRIMARY KEY, ac_id TEXT)', `INSERT INTO poi (ac_id) VALUES ('77')`],
+    'meta of another shape': ['CREATE TABLE meta (name TEXT)'],
+    'not a database': 'this is not SQLite'
   }
   for (const [name, ddl] of Object.entries(variants)) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
-    const file = path.join(dir, 'db.sqlite')
-    fs.writeFileSync(path.join(dir, 'settings.json'), '{}')
-    const old = new DatabaseSync(file)
-    for (const sql of ddl) old.exec(sql)
-    old.close()
-    const logs = []
-    const s = new Store({ path: file, log: (m) => logs.push(m) })
-    assert.equal(s.getMeta('schema'), '3', name)
-    assert.equal(s.db.prepare('SELECT count(*) n FROM poi').get().n, 0, `${name}: starts empty`)
-    const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
-    assert.ok(cols.includes('state') && !cols.includes('uuid'), `${name}: current columns`)
-    assert.ok(logs.some((m) => /store deleted/.test(m)), `${name}: logged`)
-    const raw = rec.simple(5, 'Marina', 10, 20)
-    s.saveComplete(normalize(raw), raw, 1)
-    s.close()
-    assert.ok(fs.existsSync(path.join(dir, 'settings.json')), `${name}: other files kept`)
-    const again = new Store({ path: file }) // current schema: kept
-    assert.equal(again.getState('5')?.state, 'complete', `${name}: kept on reopen`)
-    again.close()
-    fs.rmSync(dir, { recursive: true, force: true })
+    for (const backend of ['rtree', 'index']) {
+      const forceBackend = backend === 'index' ? 'index' : undefined
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+      const file = path.join(dir, 'db.sqlite')
+      fs.writeFileSync(path.join(dir, 'settings.json'), '{}')
+      if (typeof ddl === 'string') fs.writeFileSync(file, ddl)
+      else {
+        const old = new DatabaseSync(file)
+        for (const sql of ddl) old.exec(sql)
+        old.close()
+      }
+      fs.writeFileSync(`${file}-wal`, 'stale') // left by an old build: deleted with the store
+      const logs = []
+      const s = new Store({ path: file, forceBackend, log: (m) => logs.push(m) })
+      assert.equal(s.backend, backend)
+      assert.equal(s.getMeta('schema'), '3', name)
+      assert.equal(s.db.prepare('SELECT count(*) n FROM poi').get().n, 0, `${name}: starts empty`)
+      const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
+      assert.ok(cols.includes('state') && !cols.includes('uuid'), `${name}: current columns`)
+      assert.ok(logs.some((m) => /store deleted/.test(m)), `${name}: logged`)
+      const raw = rec.simple(5, 'Marina', 10, 20)
+      s.saveComplete(normalize(raw), raw, 1)
+      s.close()
+      assert.ok(fs.existsSync(path.join(dir, 'settings.json')), `${name}: other files kept`)
+      assert.ok(!fs.existsSync(`${file}-wal`) && !fs.existsSync(`${file}-shm`), `${name}: no WAL left after close`)
+      const again = new Store({ path: file, forceBackend }) // current schema: kept
+      assert.equal(again.getState('5')?.state, 'complete', `${name}/${backend}: kept on reopen`)
+      assert.equal(again.query({ position: { latitude: 10, longitude: 20 }, distance: 100, types: ['Marina'] }).length, 1)
+      again.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   }
+})
+
+test('a store that cannot be read for another reason is never deleted', () => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+  const file = path.join(dir, 'db.sqlite')
+  fs.mkdirSync(file) // a directory where the file should be: cannot open
+  assert.throws(() => new Store({ path: file }))
+  assert.ok(fs.statSync(file).isDirectory(), 'left in place')
+  fs.rmSync(dir, { recursive: true, force: true })
 })

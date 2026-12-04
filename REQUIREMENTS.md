@@ -197,8 +197,9 @@ Only `complete` rows are ever served (decision: complete or absent).
 
 No build migrates another build's store: the store is a cache, and nothing has
 been released. On open, a store file whose `meta` schema differs from the
-code's (or that has no `meta`) is deleted, logged via `app.debug`, and created
-again empty. The pre-fetch selection lives in settings, so selected cells are
+code's, that has no `meta`, or that is not a readable SQLite store (corrupt,
+not a database) is deleted, logged via `app.debug`, and created again empty.
+Any other open error (busy, locked, I/O) is thrown, never a deletion. The pre-fetch selection lives in settings, so selected cells are
 listed and fetched again by themselves; viewed areas refill when viewed.
 
 ### 5.2 Work queue

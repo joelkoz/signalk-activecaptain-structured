@@ -91,20 +91,29 @@ export function listSig(p: Pick<ListedPoi, 'name' | 'rating' | 'reviewCount'>): 
   return `${p.name}|${p.rating}|${p.reviewCount}`
 }
 
+/** SQLite result codes meaning the file is no usable store: CORRUPT, NOTADB. */
+const UNREADABLE = new Set([11, 26])
+
 /**
- * Deletes a store file written under another schema, so it refills from
- * ActiveCaptain. The plugin is unreleased: stores are caches, and no build
- * migrates another build's store.
+ * Deletes a store file written under another schema, or one that is not a
+ * readable store, so it refills from ActiveCaptain. The plugin is unreleased:
+ * stores are caches, and no build migrates another build's store. Any other
+ * error (busy, locked, I/O) is thrown, so a good store is never deleted.
  */
 function discardOutdatedStore(path: string, log?: (msg: string) => void): void {
   if (path === ':memory:' || !existsSync(path)) return
-  const db = new DatabaseSync(path)
   let schema: string | undefined
+  let db: DatabaseSync | undefined
   try {
+    db = new DatabaseSync(path)
     const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()
     if (hasMeta) schema = (db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v
+  } catch (e) {
+    const err = e as { errcode?: number; message?: string }
+    const unreadable = UNREADABLE.has((err.errcode ?? 0) & 0xff) || /no such column/i.test(String(err.message))
+    if (!unreadable) throw e
   } finally {
-    db.close()
+    db?.close()
   }
   if (schema === SCHEMA_VERSION) return
   for (const f of [path, `${path}-wal`, `${path}-shm`]) rmSync(f, { force: true })
