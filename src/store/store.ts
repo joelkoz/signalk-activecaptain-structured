@@ -7,7 +7,7 @@
 
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { statSync } from 'node:fs'
+import { existsSync, rmSync, statSync } from 'node:fs'
 
 import type { AcDetail, Bbox, PoiType } from '../ac/types'
 import { waypointId, type NormalizedPoi } from '../ac/mapping'
@@ -91,6 +91,26 @@ export function listSig(p: Pick<ListedPoi, 'name' | 'rating' | 'reviewCount'>): 
   return `${p.name}|${p.rating}|${p.reviewCount}`
 }
 
+/**
+ * Deletes a store file written under another schema, so it refills from
+ * ActiveCaptain. The plugin is unreleased: stores are caches, and no build
+ * migrates another build's store.
+ */
+function discardOutdatedStore(path: string, log?: (msg: string) => void): void {
+  if (path === ':memory:' || !existsSync(path)) return
+  const db = new DatabaseSync(path)
+  let schema: string | undefined
+  try {
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()
+    if (hasMeta) schema = (db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v
+  } finally {
+    db.close()
+  }
+  if (schema === SCHEMA_VERSION) return
+  for (const f of [path, `${path}-wal`, `${path}-shm`]) rmSync(f, { force: true })
+  log?.(`store schema ${schema ?? 'unknown'} is not ${SCHEMA_VERSION}: store deleted, it refills from ActiveCaptain`)
+}
+
 export class Store {
   readonly db: DatabaseSync
   readonly backend: Backend
@@ -99,6 +119,7 @@ export class Store {
 
   constructor(opts: StoreOptions) {
     this.path = opts.path
+    discardOutdatedStore(opts.path, opts.log)
     this.db = new DatabaseSync(opts.path)
     this.db.exec('PRAGMA auto_vacuum = INCREMENTAL')
     if (opts.path !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL')
@@ -135,31 +156,12 @@ export class Store {
         poi_type TEXT NOT NULL
       ) WITHOUT ROWID;
     `)
-    this.syncIds()
     this.backend = this.chooseBackend(opts.forceBackend)
     const previous = this.getMeta('backend')
     if (this.backend === 'rtree' && previous !== 'rtree') this.rebuildRtree()
     this.setMeta('backend', this.backend)
     this.setMeta('schema', SCHEMA_VERSION)
     opts.log?.(`store backend: ${this.backend}`)
-  }
-
-  /**
-   * Fills `poi_id` for every stored point that lacks an entry (stores from
-   * before it existed). Also drops the `poi.uuid` column an earlier
-   * development build kept the ids in.
-   */
-  private syncIds(): void {
-    if (this.getMeta('schema') === SCHEMA_VERSION) return
-    const cols = this.db.prepare('PRAGMA table_info(poi)').all() as { name: string }[]
-    if (cols.some((c) => c.name === 'uuid')) {
-      this.db.exec('DROP INDEX IF EXISTS poi_uuid')
-      this.db.exec('ALTER TABLE poi DROP COLUMN uuid')
-    }
-    const missing = this.db
-      .prepare('SELECT ac_id, poi_type FROM poi WHERE ac_id NOT IN (SELECT ac_id FROM poi_id)')
-      .all() as { ac_id: string; poi_type: PoiType }[]
-    if (missing.length) this.tx(() => missing.forEach((r) => this.rememberId(r.ac_id, r.poi_type)))
   }
 
   /**

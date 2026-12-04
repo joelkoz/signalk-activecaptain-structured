@@ -185,7 +185,7 @@ rtree(…)` inside a try/catch.
 | Table | Contents |
 |---|---|
 | `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
-| `poi_id` (without rowid) | `uuid` PK (the waypoint id, §6.1), `ac_id` unique, `poi_type`. Written when a point is first listed or fetched. Kept when a complete point is evicted or cleared, so references to it still resolve. Deleted when ActiveCaptain no longer has the point (gone from a list that returned it before, or its detail record is missing or unusable), and when Clear viewed removes a point that was never complete (it was never served, so nothing references it). Filled in on open when the stored schema is older than 3 |
+| `poi_id` (without rowid) | `uuid` PK (the waypoint id, §6.1), `ac_id` unique, `poi_type`. Written when a point is first listed or fetched. Kept when a complete point is evicted or cleared, so references to it still resolve. Deleted when ActiveCaptain no longer has the point (gone from a list that returned it before, or its detail record is missing or unusable), and when Clear viewed removes a point that was never complete (it was never served, so nothing references it) |
 | `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
 | `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner, one canonical form), `listed_at`, `last_error`. Counts are computed from `poi`; the selection lives in settings |
 | `meta` | schema version, store backend |
@@ -194,6 +194,12 @@ A point keeps the cell it was listed in, even when its detail position lies
 in the next cell, so the next list of that cell finds it.
 
 Only `complete` rows are ever served (decision: complete or absent).
+
+No build migrates another build's store: the store is a cache, and nothing has
+been released. On open, a store file whose `meta` schema differs from the
+code's (or that has no `meta`) is deleted, logged via `app.debug`, and created
+again empty. The pre-fetch selection lives in settings, so selected cells are
+listed and fetched again by themselves; viewed areas refill when viewed.
 
 ### 5.2 Work queue
 
@@ -329,8 +335,7 @@ A hash only works one way, so the store keeps each id in `poi_id` to map it
 back to the ActiveCaptain id. A reference resolves on a server that has listed
 or fetched the point, even after the point was evicted or cleared. On a
 server that never has (a fresh install, or a route copied from another
-server) it resolves once the area is viewed or pre-fetched. Points evicted or
-cleared before schema 3 have no entry either, and behave the same way. The ActiveCaptain id itself is in `acUrl` when
+server) it resolves once the area is viewed or pre-fetched. The ActiveCaptain id itself is in `acUrl` when
 that field is switched on.
 
 ### 6.2 `listResources(query)`

@@ -426,58 +426,42 @@ test('a point fetched on demand into a cell whose list never had it is not delet
   s.close()
 })
 
-test('older stores get their ids on open, on both backends', () => {
+test('a store written under another schema is deleted on open and starts empty', () => {
   const fs = require('node:fs')
   const os = require('node:os')
   const path = require('node:path')
   const { DatabaseSync } = require('node:sqlite')
-  const { waypointId } = require('../plugin/ac/mapping')
-  const POI = `CREATE TABLE poi (
-    rid INTEGER PRIMARY KEY, ac_id TEXT NOT NULL UNIQUE, poi_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-    lat REAL NOT NULL, lon REAL NOT NULL, cell TEXT NOT NULL, list_sig TEXT, state TEXT NOT NULL DEFAULT 'indexed',
-    stale INTEGER NOT NULL DEFAULT 0, raw BLOB, ac_modified TEXT, fetched_at INTEGER, last_served_at INTEGER)`
-  const ROWS = `INSERT INTO poi (ac_id, poi_type, lat, lon, cell) VALUES ('77', 'Marina', 10, 20, '10_20'), ('78', 'Bridge', 10, 20, '10_20')`
-  // schema 1: no ids at all; dev schema 2: ids in a poi.uuid column, some NULL.
+  // an older schema, and a file with no meta table at all
   const variants = {
-    'schema 1': [POI, ROWS],
-    'uuid column': [
-      POI,
-      ROWS,
-      `UPDATE poi SET state = 'complete', fetched_at = 1, raw = x'00' WHERE ac_id = '77'`,
-      'ALTER TABLE poi ADD COLUMN uuid TEXT',
-      `UPDATE poi SET uuid = '${waypointId('77')}' WHERE ac_id = '77'`,
-      'CREATE UNIQUE INDEX poi_uuid ON poi(uuid)'
-    ]
+    'schema 2': [
+      'CREATE TABLE poi (rid INTEGER PRIMARY KEY, ac_id TEXT, uuid TEXT)',
+      `INSERT INTO poi (ac_id, uuid) VALUES ('77', 'x')`,
+      'CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)',
+      `INSERT INTO meta VALUES ('schema', '2'), ('backend', 'rtree')`
+    ],
+    'no meta': ['CREATE TABLE poi (rid INTEGER PRIMARY KEY, ac_id TEXT)', `INSERT INTO poi (ac_id) VALUES ('77')`]
   }
-  const schemaOf = { 'schema 1': '1', 'uuid column': '2' }
   for (const [name, ddl] of Object.entries(variants)) {
-    for (const backend of ['rtree', 'index']) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
-      const file = path.join(dir, 'db.sqlite')
-      const old = new DatabaseSync(file)
-      for (const sql of ddl) old.exec(sql)
-      old.exec('CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)')
-      old.exec(`INSERT INTO meta VALUES ('schema', '${schemaOf[name]}'), ('backend', '${backend}')`)
-      if (backend === 'rtree') {
-        old.exec('CREATE VIRTUAL TABLE poi_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)')
-        old.exec(`INSERT INTO poi_rtree SELECT rid, lon, lon, lat, lat FROM poi WHERE state = 'complete'`)
-      }
-      old.close()
-      const opts = { path: file, forceBackend: backend === 'index' ? 'index' : undefined }
-      const s = new Store(opts)
-      assert.equal(s.backend, backend)
-      assert.equal(s.lookupUuid(waypointId('77'))?.acId, '77', `${name}/${backend}`)
-      assert.equal(s.lookupUuid(waypointId('78'))?.acId, '78', `${name}/${backend}`)
-      const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
-      assert.ok(!cols.includes('uuid'), `${name}/${backend}: poi.uuid dropped`)
-      assert.equal(s.getMeta('schema'), '3')
-      const near = s.query({ position: { latitude: 10, longitude: 20 }, distance: 100, types: ['Marina', 'Bridge'] })
-      assert.deepEqual(near.map((r) => r.acId), name === 'uuid column' ? ['77'] : [], `${name}/${backend}: geo query intact`)
-      s.close()
-      const again = new Store(opts) // a no-op the second time
-      assert.equal(again.lookupUuid(waypointId('77'))?.acId, '77')
-      again.close()
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+    const file = path.join(dir, 'db.sqlite')
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{}')
+    const old = new DatabaseSync(file)
+    for (const sql of ddl) old.exec(sql)
+    old.close()
+    const logs = []
+    const s = new Store({ path: file, log: (m) => logs.push(m) })
+    assert.equal(s.getMeta('schema'), '3', name)
+    assert.equal(s.db.prepare('SELECT count(*) n FROM poi').get().n, 0, `${name}: starts empty`)
+    const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
+    assert.ok(cols.includes('state') && !cols.includes('uuid'), `${name}: current columns`)
+    assert.ok(logs.some((m) => /store deleted/.test(m)), `${name}: logged`)
+    const raw = rec.simple(5, 'Marina', 10, 20)
+    s.saveComplete(normalize(raw), raw, 1)
+    s.close()
+    assert.ok(fs.existsSync(path.join(dir, 'settings.json')), `${name}: other files kept`)
+    const again = new Store({ path: file }) // current schema: kept
+    assert.equal(again.getState('5')?.state, 'complete', `${name}: kept on reopen`)
+    again.close()
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })

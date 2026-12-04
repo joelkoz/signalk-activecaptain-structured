@@ -95,6 +95,11 @@ runs it. Run it sparingly.
   id into a UUID v4-shaped id (Signal K `href`s accept nothing else). Never
   change its namespace or derivation: saved notes, routes and destinations
   would lose their waypoints. A test pins one value.
+- **No migrations before the first npm release.** A store written under
+  another schema is deleted on open and refills (it is a cache). Bump
+  `SCHEMA_VERSION` in `store.ts` whenever the store's tables change. Write no
+  code that upgrades older stores, settings or ids until the plugin is
+  published.
 - **One network module.** Only `src/ac/client.ts` talks to ActiveCaptain. It
   sends an honest `User-Agent`, obeys the token bucket, and backs off on 429
   and 5xx.
