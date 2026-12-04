@@ -48,8 +48,10 @@ from the panel) has two tabs:
   picked them), and it fills green from the bottom as its points are fetched.
   You can also set how fast points are fetched, when they are refreshed, and
   how much disk the store may use.
-- **Fields**: pick a template (Marina, Anchorage, …) and tick the fields its
-  points should carry. Reload Freeboard to see a change.
+- **Fields to include**: pick a template (Marina, Anchorage, …) and tick the
+  fields its points should carry. Changes in a section take effect when you
+  press that section's **Save**; **Cancel** undoes them and **Reset to
+  defaults** brings back the shipped choice. Reload Freeboard to see a change.
 
 ## Good to know
 

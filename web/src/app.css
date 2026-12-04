@@ -203,6 +203,34 @@ button.link {
   font-size: 14px;
 }
 
+.field-section.dirty {
+  border-color: var(--accent);
+}
+
+.unsaved {
+  font-weight: normal;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px 34px;
+  flex-wrap: wrap;
+}
+
+.section-actions .spacer {
+  flex: 1;
+}
+
+button.primary:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
 .chevron {
   border: none;
   background: none;

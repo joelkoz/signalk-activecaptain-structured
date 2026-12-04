@@ -64,7 +64,7 @@ function App() {
             Pre-fetch areas
           </button>
           <button className={tab === 'fields' ? 'tab active' : 'tab'} onClick={() => choose('fields')}>
-            Fields
+            Fields to include
           </button>
         </nav>
       </header>
@@ -81,7 +81,12 @@ function App() {
       {settings && limits && tab === 'prefetch' && (
         <PrefetchTab settings={settings} limits={limits} status={status} writable={writable} onSettings={setSettings} />
       )}
-      {settings && tab === 'fields' && <FieldsTab settings={settings} writable={writable} onSettings={setSettings} />}
+      {/* Kept mounted while hidden, so unsaved section edits survive a tab switch. */}
+      {settings && (
+        <div hidden={tab !== 'fields'}>
+          <FieldsTab settings={settings} writable={writable} onSettings={setSettings} />
+        </div>
+      )}
     </div>
   )
 }

@@ -433,12 +433,19 @@ NOAA tab):
   block is being listed its outline pulses and its line reads "Listing… N
   points found so far" (`listing` in `GET /cells` and `GET /status`). A footer shows the
   queue, rate and store size, with the rate, max age and disk cap settings.
-- **Fields**: a template picker (one per POI type), then the template's fields
-  grouped by section, **each field with its own checkbox** (the unit of
-  curation). Sections collapse and expand; each has a switch that is only an
-  all-on / all-off shortcut and shows a half state when some of its fields are
-  on. "Reset to defaults" and a live preview of the template's summary. Switching a field off asks for
-  confirmation ("Saved show rules on this field will stop matching").
+- **Fields to include**: a template picker (one per POI type), then the
+  template's fields grouped by section, **each field with its own checkbox**
+  (the unit of curation). Sections collapse and expand; each has a switch that
+  is only an all-on / all-off shortcut and shows a half state when some of its
+  fields are on. Edits are a **draft per section**: nothing is written until
+  that section's **Save**; **Cancel** returns it to the saved choice and
+  **Reset to defaults** sets the draft to the shipped defaults (still needing
+  Save). An unsaved section is outlined and marked "unsaved", and a draft that
+  switches fields off notes that saved show rules on them will stop matching
+  (no per-checkbox confirmation). Saving a template back to exactly its
+  defaults removes its override. Changing template with unsaved sections asks
+  first; drafts survive switching to the Pre-fetch tab. A live preview of the
+  template's summary follows the draft.
 - The old-plugin banner appears here too.
 
 Responsive: usable at phone width and inside an FSK window.
