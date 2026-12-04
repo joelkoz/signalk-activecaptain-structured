@@ -221,6 +221,8 @@ test('a suspicious list never deletes stored points', () => {
 test('points inside an unresolved cluster box are kept', () => {
   const s = new Store({ path: ':memory:' })
   const cell = '10_20'
+  const listed = [[1, 10.5], [2, 10.9]].map(([id, lat]) => ({ id: String(id), poiType: 'Marina', name: 'n', lat, lon: 20.5, rating: 0, reviewCount: 0 }))
+  s.indexCell(cell, listed, 1)
   for (const [id, lat] of [[1, 10.5], [2, 10.9]]) {
     const raw = rec.simple(id, 'Marina', lat, 20.5)
     s.saveComplete(normalize(raw), raw, 1)
@@ -366,40 +368,62 @@ test('nearestCells is fast for a small view and exact at high latitude', () => {
   assert.ok(near.includes('70_-2') && near.includes('70_2'), near.join(' '))
 })
 
-test('waypoint ids outlive eviction and Clear viewed; only a point ActiveCaptain dropped is forgotten', () => {
+test('waypoint ids outlive eviction and Clear viewed of served points; only a point ActiveCaptain dropped is forgotten', () => {
   const { waypointId } = require('../plugin/ac/mapping')
+  const known = (s, n) => s.lookupUuid(waypointId(n))?.acId
   for (const backend of ['rtree', 'index']) {
     const s = new Store({ path: ':memory:', forceBackend: backend === 'index' ? 'index' : undefined })
     const listed = (id, lat) => ({ id, name: id, rating: 0, reviewCount: 0, lat, lon: -76.5, poiType: 'Marina' })
+    const complete = (n, lat) => {
+      const raw = rec.simple(n, 'Hazard', lat, -76.6)
+      s.saveComplete(normalize(raw), raw, 1)
+    }
     s.indexCell('38_-77', [listed('501', 38.5), listed('504', 38.4)], 1)
-    const raw = rec.simple(502, 'Hazard', 38.6, -76.6)
-    s.saveComplete(normalize(raw), raw, 1)
-    const raw3 = rec.simple(503, 'Hazard', 40.6, -76.6)
-    s.saveComplete(normalize(raw3), raw3, 1)
-    assert.equal(s.acIdForUuid(waypointId('501')), '501', `${backend}: indexed rows too (P0 fetch)`)
-    assert.equal(s.acIdForUuid(waypointId('502')), '502')
-    assert.equal(s.acIdForUuid(waypointId('502').toUpperCase()), '502', 'ids match without case')
-    assert.equal(s.acIdForUuid(waypointId('999')), undefined)
+    complete(502, 38.6)
+    complete(503, 40.6)
+    complete(505, 38.7)
+    assert.equal(known(s, '501'), '501', `${backend}: indexed rows too (P0 fetch)`)
+    assert.deepEqual(s.lookupUuid(waypointId('502')), { acId: '502', poiType: 'Hazard' })
+    assert.equal(s.lookupUuid(waypointId('502').toUpperCase())?.acId, '502', 'ids match without case')
+    assert.equal(known(s, '999'), undefined)
 
     s.evict(0, new Set())
     assert.equal(s.getState('502'), undefined, 'evicted')
-    assert.equal(s.acIdForUuid(waypointId('502')), '502', `${backend}: id kept after eviction`)
+    assert.equal(known(s, '502'), '502', `${backend}: id kept after eviction`)
+    complete(505, 38.7)
     s.clearViewed(new Set())
-    assert.equal(s.getState('501'), undefined, 'cleared')
-    assert.equal(s.acIdForUuid(waypointId('501')), '501', `${backend}: id kept after Clear viewed`)
+    assert.equal(s.getState('505'), undefined, 'cleared')
+    assert.equal(known(s, '505'), '505', `${backend}: a served point's id is kept after Clear viewed`)
+    assert.equal(known(s, '501'), undefined, `${backend}: a never-complete point's id goes with Clear viewed`)
 
     // Gone from ActiveCaptain: forgotten, with or without a row.
     s.deletePoi('502')
-    assert.equal(s.acIdForUuid(waypointId('502')), undefined, 'detail gone, no row')
-    assert.equal(s.acIdForUuid(waypointId('503')), '503')
+    assert.equal(known(s, '502'), undefined, 'detail gone, no row')
+    complete(503, 40.6)
     s.deletePoi('503')
-    assert.equal(s.acIdForUuid(waypointId('503')), undefined, 'detail gone, with row')
+    assert.equal(known(s, '503'), undefined, 'detail gone, with row')
     s.indexCell('38_-77', [listed('501', 38.5), listed('504', 38.4)], 2)
     s.indexCell('38_-77', [listed('504', 38.4)], 3)
-    assert.equal(s.acIdForUuid(waypointId('501')), undefined, 'gone from the list')
-    assert.equal(s.acIdForUuid(waypointId('504')), '504')
+    assert.equal(known(s, '501'), undefined, 'gone from the list')
+    assert.equal(known(s, '504'), '504')
     s.close()
   }
+})
+
+test('a point fetched on demand into a cell whose list never had it is not deleted by that list', () => {
+  const { waypointId } = require('../plugin/ac/mapping')
+  const s = new Store({ path: ':memory:' })
+  // Detail position in 38_-77, but ActiveCaptain lists it in the next cell.
+  const raw = rec.simple(601, 'Marina', 38.5, -76.5)
+  s.saveComplete(normalize(raw), raw, 1)
+  const res = s.indexCell('38_-77', [{ id: '602', name: 'x', rating: 0, reviewCount: 0, lat: 38.4, lon: -76.5, poiType: 'Marina' }], 2)
+  assert.deepEqual(res.removed, [])
+  assert.equal(s.getState('601').state, 'complete')
+  assert.equal(s.lookupUuid(waypointId('601'))?.acId, '601')
+  // Listed later in its own cell: re-homed, and from then on that list decides.
+  s.indexCell('39_-77', [{ id: '601', name: 'Marina 601', rating: 0, reviewCount: 0, lat: 39.01, lon: -76.5, poiType: 'Marina' }], 3)
+  assert.equal(s.getState('601').cell, '39_-77')
+  s.close()
 })
 
 test('older stores get their ids on open, on both backends', () => {
@@ -419,11 +443,13 @@ test('older stores get their ids on open, on both backends', () => {
     'uuid column': [
       POI,
       ROWS,
+      `UPDATE poi SET state = 'complete', fetched_at = 1, raw = x'00' WHERE ac_id = '77'`,
       'ALTER TABLE poi ADD COLUMN uuid TEXT',
       `UPDATE poi SET uuid = '${waypointId('77')}' WHERE ac_id = '77'`,
       'CREATE UNIQUE INDEX poi_uuid ON poi(uuid)'
     ]
   }
+  const schemaOf = { 'schema 1': '1', 'uuid column': '2' }
   for (const [name, ddl] of Object.entries(variants)) {
     for (const backend of ['rtree', 'index']) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
@@ -431,18 +457,25 @@ test('older stores get their ids on open, on both backends', () => {
       const old = new DatabaseSync(file)
       for (const sql of ddl) old.exec(sql)
       old.exec('CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)')
-      old.exec(`INSERT INTO meta VALUES ('schema', '1'), ('backend', '${backend}')`)
+      old.exec(`INSERT INTO meta VALUES ('schema', '${schemaOf[name]}'), ('backend', '${backend}')`)
+      if (backend === 'rtree') {
+        old.exec('CREATE VIRTUAL TABLE poi_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)')
+        old.exec(`INSERT INTO poi_rtree SELECT rid, lon, lon, lat, lat FROM poi WHERE state = 'complete'`)
+      }
       old.close()
       const opts = { path: file, forceBackend: backend === 'index' ? 'index' : undefined }
       const s = new Store(opts)
       assert.equal(s.backend, backend)
-      assert.equal(s.acIdForUuid(waypointId('77')), '77', `${name}/${backend}`)
-      assert.equal(s.acIdForUuid(waypointId('78')), '78', `${name}/${backend}`)
+      assert.equal(s.lookupUuid(waypointId('77'))?.acId, '77', `${name}/${backend}`)
+      assert.equal(s.lookupUuid(waypointId('78'))?.acId, '78', `${name}/${backend}`)
       const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
       assert.ok(!cols.includes('uuid'), `${name}/${backend}: poi.uuid dropped`)
+      assert.equal(s.getMeta('schema'), '3')
+      const near = s.query({ position: { latitude: 10, longitude: 20 }, distance: 100, types: ['Marina', 'Bridge'] })
+      assert.deepEqual(near.map((r) => r.acId), name === 'uuid column' ? ['77'] : [], `${name}/${backend}: geo query intact`)
       s.close()
       const again = new Store(opts) // a no-op the second time
-      assert.equal(again.acIdForUuid(waypointId('77')), '77')
+      assert.equal(again.lookupUuid(waypointId('77'))?.acId, '77')
       again.close()
       fs.rmSync(dir, { recursive: true, force: true })
     }

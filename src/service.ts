@@ -124,6 +124,11 @@ export class Service {
     return this.settings
   }
 
+  /** A point served by id (getResource): counts as recently served for eviction. */
+  markServed(acId: string): void {
+    this.store.markServed([acId], this.now())
+  }
+
   servedTypes(): PoiType[] {
     return this.settings.servedTypes
   }

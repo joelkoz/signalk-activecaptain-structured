@@ -304,3 +304,24 @@ test('the waypoints provider finds points by their UUID, fetching listed ones on
   assert.deepEqual(errors, [])
   await svc.stop()
 })
+
+test('getResource neither serves nor fetches a known point of a type switched off', async () => {
+  const { waypointsProvider } = require('../plugin/providers')
+  const { svc, store, client } = makeService([rec.marina(), rec.bridge()])
+  const p = waypointsProvider(() => svc, () => {})
+  svc.start()
+  svc.listWaypoints(HERE)
+  await until(() => svc.status().complete === 2)
+  store.evict(0, new Set())
+  svc.updateSettings({ ...svc.getSettings(), servedTypes: ['Bridge'] })
+  const before = client.details.length
+  await assert.rejects(p.getResource(id('900001')), /not found/)
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(client.details.length, before, 'no ActiveCaptain request')
+  // Served again: fetched on demand and marked served (off the eviction list).
+  svc.updateSettings({ ...svc.getSettings(), servedTypes: ['Marina', 'Bridge'] })
+  assert.equal((await p.getResource(id('900001'))).type, 'actcapt:marina')
+  const row = store.db.prepare(`SELECT last_served_at FROM poi WHERE ac_id = '900001'`).get()
+  assert.ok(row.last_served_at > 0)
+  await svc.stop()
+})

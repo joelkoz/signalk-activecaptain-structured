@@ -185,7 +185,7 @@ rtree(…)` inside a try/catch.
 | Table | Contents |
 |---|---|
 | `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
-| `poi_id` | `uuid` PK (the waypoint id, §6.1), `ac_id` unique. Written when a point is first listed or fetched. Outlives the `poi` row through eviction and Clear viewed; deleted only when ActiveCaptain no longer has the point (gone from its cell's list, or no detail record). Filled in on open for points stored before it existed |
+| `poi_id` (without rowid) | `uuid` PK (the waypoint id, §6.1), `ac_id` unique, `poi_type`. Written when a point is first listed or fetched. Kept when a complete point is evicted or cleared, so references to it still resolve. Deleted when ActiveCaptain no longer has the point (gone from a list that returned it before, or its detail record is missing or unusable), and when Clear viewed removes a point that was never complete (it was never served, so nothing references it). Filled in on open when the stored schema is older than 3 |
 | `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
 | `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner, one canonical form), `listed_at`, `last_error`. Counts are computed from `poi`; the selection lives in settings |
 | `meta` | schema version, store backend |
@@ -201,7 +201,7 @@ One queue, one worker, ordered by priority then distance:
 
 | Priority | Work | Source |
 |---|---|---|
-| P0 | detail for one id | `getResource` for a stored point's id that is not yet complete (a route or destination waypoint) |
+| P0 | detail for one id | `getResource` for a known id (`poi_id`) of a served type whose point is not complete: still `indexed`, or evicted or cleared (a note, route or destination waypoint) |
 | P1 | list a cell, then details nearest-first | a viewed area (FSK area query) |
 | P2 | list a cell, then details | selected pre-fetch cells, cell by cell |
 | P3 | refresh | change-detected and over-age points (§5.6) |
@@ -270,7 +270,10 @@ the cell records the error. Points inside a cluster that could not be split
 
 - Every cell list compares each id's `list_sig` with the stored one; a change
   (name, rating or review count) queues the point at P3.
-- Ids the list no longer returns for that cell are deleted (null delta).
+- Ids the list no longer returns for that cell are deleted (null delta). A
+  point that cell's list never returned (fetched on demand, filed under its
+  detail position) is left alone; its own cell's list or its max-age refresh
+  decides.
 - Any complete point older than **max age** (default 90 days, settable) queues
   at P3 the next time its cell is listed.
 - Web app: per-cell **Refresh now** relists the cell and requeues all its
@@ -323,10 +326,11 @@ point gets the same id on every server, after every restart and reinstall.
 Never change the namespace string.
 
 A hash only works one way, so the store keeps each id in `poi_id` to map it
-back to the ActiveCaptain id. A reference resolves on a server that has ever
-listed or fetched the point, even after the point was evicted or cleared. On
-a server that never has (a fresh install, or a route copied from another
-server) it resolves once the area is viewed or pre-fetched. The ActiveCaptain id itself is in `acUrl` when
+back to the ActiveCaptain id. A reference resolves on a server that has listed
+or fetched the point, even after the point was evicted or cleared. On a
+server that never has (a fresh install, or a route copied from another
+server) it resolves once the area is viewed or pre-fetched. Points evicted or
+cleared before schema 3 have no entry either, and behave the same way. The ActiveCaptain id itself is in `acUrl` when
 that field is switched on.
 
 ### 6.2 `listResources(query)`
@@ -346,10 +350,11 @@ waiting on the network.
 ### 6.3 `getResource(id)`
 
 - Not a UUID → reject at once ("not an ActiveCaptain waypoint id").
-- A UUID not in `poi_id` (another provider's waypoint, or a point this store
-  never listed) → not found, without logging. Only known ids ever cause an
-  ActiveCaptain request.
-- Complete → the projected waypoint.
+- A UUID not in `poi_id` (another provider's waypoint, or a point this
+  store never listed), or a known point of a type switched off → not found,
+  without logging and without an ActiveCaptain request.
+- Complete → the projected waypoint, and the point counts as served (eviction
+  order, §5.7).
 - Not complete (still `indexed`, or evicted or cleared) and online → P0 fetch, awaited up to 10 s, then served;
   otherwise not found. Offline → not found.
 

@@ -42,10 +42,13 @@ export function waypointsProvider(
         // Ids are hashes, so only a point this store has listed or fetched
         // can be resolved; any other UUID (another provider's waypoint) is
         // simply not found.
-        const acId = svc.store.acIdForUuid(id)
-        if (acId) {
-          wp = svc.waypoint(acId)
-          if (!wp && (await svc.engine.fetchNow(acId))) wp = svc.waypoint(acId)
+        // A type switched off is neither served nor fetched.
+        const known = svc.store.lookupUuid(id)
+        if (known && svc.servedTypes().includes(known.poiType)) {
+          wp = svc.waypoint(known.acId)
+          if (!wp && (await svc.engine.fetchNow(known.acId))) wp = svc.waypoint(known.acId)
+          // Served: keeps a point fetched on demand off the eviction list.
+          if (wp) svc.markServed(known.acId)
         }
       } catch (e) {
         error(`getResource ${id} failed: ${(e as Error).message}`)
