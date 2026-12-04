@@ -107,7 +107,6 @@ export class Store {
       CREATE TABLE IF NOT EXISTS poi (
         rid INTEGER PRIMARY KEY,
         ac_id TEXT NOT NULL UNIQUE,
-        uuid TEXT,
         poi_type TEXT NOT NULL,
         name TEXT NOT NULL DEFAULT '',
         lat REAL NOT NULL,
@@ -130,8 +129,12 @@ export class Store {
         last_error TEXT
       );
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS poi_id (
+        uuid TEXT PRIMARY KEY,
+        ac_id TEXT NOT NULL UNIQUE
+      );
     `)
-    this.migrateUuid()
+    this.syncIds()
     this.backend = this.chooseBackend(opts.forceBackend)
     const previous = this.getMeta('backend')
     if (this.backend === 'rtree' && previous !== 'rtree') this.rebuildRtree()
@@ -140,18 +143,30 @@ export class Store {
     opts.log?.(`store backend: ${this.backend}`)
   }
 
-  /** Schema 1 stores had no `uuid` column: add it and fill it in. */
-  private migrateUuid(): void {
+  /**
+   * Fills `poi_id` for every stored point that lacks an entry (stores from
+   * before it existed). Also drops the `poi.uuid` column an earlier
+   * development build kept the ids in.
+   */
+  private syncIds(): void {
     const cols = this.db.prepare('PRAGMA table_info(poi)').all() as { name: string }[]
-    if (!cols.some((c) => c.name === 'uuid')) this.db.exec('ALTER TABLE poi ADD COLUMN uuid TEXT')
-    const missing = this.db.prepare('SELECT ac_id FROM poi WHERE uuid IS NULL').all() as { ac_id: string }[]
-    if (missing.length) {
-      this.tx(() => {
-        const set = this.db.prepare('UPDATE poi SET uuid = ? WHERE ac_id = ?')
-        for (const r of missing) set.run(waypointId(r.ac_id), r.ac_id)
-      })
+    if (cols.some((c) => c.name === 'uuid')) {
+      this.db.exec('DROP INDEX IF EXISTS poi_uuid')
+      this.db.exec('ALTER TABLE poi DROP COLUMN uuid')
     }
-    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS poi_uuid ON poi(uuid)')
+    const missing = this.db
+      .prepare('SELECT ac_id FROM poi WHERE ac_id NOT IN (SELECT ac_id FROM poi_id)')
+      .all() as { ac_id: string }[]
+    if (missing.length) this.tx(() => missing.forEach((r) => this.rememberId(r.ac_id)))
+  }
+
+  /**
+   * Records a point's waypoint id. The id table outlives the point's row
+   * (eviction, Clear viewed), so a saved reference can still be fetched;
+   * only a point ActiveCaptain no longer has is forgotten.
+   */
+  private rememberId(acId: string): void {
+    this.stmt('INSERT OR IGNORE INTO poi_id (uuid, ac_id) VALUES (?, ?)').run(waypointId(acId), acId)
   }
 
   private chooseBackend(force?: Backend): Backend {
@@ -264,9 +279,10 @@ export class Store {
         const cur = existing.get(p.id) ?? (byId.get(p.id) as Row | undefined)
         if (!cur) {
           this.stmt(
-            `INSERT INTO poi (ac_id, uuid, poi_type, name, lat, lon, cell, list_sig, state)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'indexed')`
-          ).run(p.id, waypointId(p.id), p.poiType, p.name, p.lat, p.lon, id, sig)
+            `INSERT INTO poi (ac_id, poi_type, name, lat, lon, cell, list_sig, state)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed')`
+          ).run(p.id, p.poiType, p.name, p.lat, p.lon, id, sig)
+          this.rememberId(p.id)
           result.needDetail.push(p.id)
           continue
         }
@@ -297,7 +313,7 @@ export class Store {
         result.kept = missing.length
       } else {
         for (const r of missing) {
-          this.deletePoiTx(r.ac_id)
+          this.deletePoiTx(r.ac_id, true)
           if (r.state === 'complete') result.removed.push({ acId: r.ac_id, lat: r.lat, lon: r.lon })
         }
       }
@@ -321,13 +337,14 @@ export class Store {
     const modified = typeof n.values.lastModified === 'string' ? n.values.lastModified : null
     this.tx(() => {
       this.stmt(
-        `INSERT INTO poi (ac_id, uuid, poi_type, name, lat, lon, cell, state, stale, raw, ac_modified, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
+        `INSERT INTO poi (ac_id, poi_type, name, lat, lon, cell, state, stale, raw, ac_modified, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
          ON CONFLICT(ac_id) DO UPDATE SET
            poi_type = excluded.poi_type, name = excluded.name, lat = excluded.lat, lon = excluded.lon,
            cell = excluded.cell, state = 'complete', stale = 0, raw = excluded.raw,
            ac_modified = excluded.ac_modified, fetched_at = excluded.fetched_at`
-      ).run(n.id, waypointId(n.id), n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
+      ).run(n.id, n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
+      this.rememberId(n.id)
       if (this.backend === 'rtree') {
         const r = this.stmt('SELECT rid FROM poi WHERE ac_id = ?').get(n.id) as { rid: number }
         this.stmt(
@@ -337,28 +354,37 @@ export class Store {
     })
   }
 
-  private deletePoiTx(acId: string): void {
+  /** `forget` also drops the id: only when ActiveCaptain no longer has the point. */
+  private deletePoiTx(acId: string, forget = false): void {
+    if (forget) this.stmt('DELETE FROM poi_id WHERE ac_id = ?').run(acId)
     if (this.backend === 'rtree') {
       this.stmt('DELETE FROM poi_rtree WHERE id = (SELECT rid FROM poi WHERE ac_id = ?)').run(acId)
     }
     this.stmt('DELETE FROM poi WHERE ac_id = ?').run(acId)
   }
 
-  /** Deletes a point; returns it when it was complete (served). */
+  /** Deletes a point ActiveCaptain no longer has; returns it when it was complete (served). */
   deletePoi(acId: string): Removed | undefined {
     return this.tx(() => {
       const r = this.stmt('SELECT state, lat, lon FROM poi WHERE ac_id = ?').get(acId) as
         | { state: string; lat: number; lon: number }
         | undefined
-      if (!r) return undefined
-      this.deletePoiTx(acId)
+      if (!r) {
+        // An evicted point fetched on demand: its id may still be on file.
+        this.stmt('DELETE FROM poi_id WHERE ac_id = ?').run(acId)
+        return undefined
+      }
+      this.deletePoiTx(acId, true)
       return r.state === 'complete' ? { acId, lat: r.lat, lon: r.lon } : undefined
     })
   }
 
-  /** The ActiveCaptain id behind a waypoint id, for any stored point. */
+  /**
+   * The ActiveCaptain id behind a waypoint id: any point this store has
+   * listed or fetched, including ones since evicted or cleared.
+   */
   acIdForUuid(uuid: string): string | undefined {
-    const r = this.stmt('SELECT ac_id FROM poi WHERE uuid = ?').get(uuid.toLowerCase()) as { ac_id: string } | undefined
+    const r = this.stmt('SELECT ac_id FROM poi_id WHERE uuid = ?').get(uuid.toLowerCase()) as { ac_id: string } | undefined
     return r?.ac_id
   }
 

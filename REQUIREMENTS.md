@@ -184,7 +184,8 @@ rtree(…)` inside a try/catch.
 
 | Table | Contents |
 |---|---|
-| `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `uuid` unique (the waypoint id, §6.1; added by schema 2, which fills it in for existing rows on open), `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
+| `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
+| `poi_id` | `uuid` PK (the waypoint id, §6.1), `ac_id` unique. Written when a point is first listed or fetched. Outlives the `poi` row through eviction and Clear viewed; deleted only when ActiveCaptain no longer has the point (gone from its cell's list, or no detail record). Filled in on open for points stored before it existed |
 | `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
 | `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner, one canonical form), `listed_at`, `last_error`. Counts are computed from `poi`; the selection lives in settings |
 | `meta` | schema version, store backend |
@@ -280,7 +281,9 @@ the cell records the error. Points inside a cluster that could not be split
 
 Default cap 500 MB. Over the cap, evict complete points that are **not** in a
 selected cell, least recently served first. Web app shows store size and
-offers **Clear viewed-only data**. (A dense 1° cell is roughly 600–1,000
+offers **Clear viewed-only data**. Neither removes a point's waypoint id
+(`poi_id`), so a saved note, route or destination still resolves: it is
+fetched again on demand (P0). (A dense 1° cell is roughly 600–1,000
 points at about 1–2 KB gzipped each, so a cap of 500 MB is generous.)
 
 ## 6. The waypoints provider
@@ -316,11 +319,14 @@ Signal K's `href` schemas (notes `?href=`, a note's `href`, the Course API
 destination, route points) accept only UUID v4 ids; an `ac-<id>` id made every
 note lookup and course destination on these points fail with 400. A real v5
 UUID would not match. The derivation is fixed (a test pins one value): the same
-point gets the same id on every server, after every restart and reinstall, so
-saved references keep working. Never change the namespace string.
+point gets the same id on every server, after every restart and reinstall.
+Never change the namespace string.
 
-The store keeps the id in `poi.uuid` (unique index), so `getResource` maps it
-back to the ActiveCaptain id. The ActiveCaptain id itself is in `acUrl` when
+A hash only works one way, so the store keeps each id in `poi_id` to map it
+back to the ActiveCaptain id. A reference resolves on a server that has ever
+listed or fetched the point, even after the point was evicted or cleared. On
+a server that never has (a fresh install, or a route copied from another
+server) it resolves once the area is viewed or pre-fetched. The ActiveCaptain id itself is in `acUrl` when
 that field is switched on.
 
 ### 6.2 `listResources(query)`
@@ -340,11 +346,11 @@ waiting on the network.
 ### 6.3 `getResource(id)`
 
 - Not a UUID → reject at once ("not an ActiveCaptain waypoint id").
-- A UUID the store does not hold (another provider's waypoint, or a point
-  never listed) → not found, without logging: ids are hashes, so an unlisted
-  point cannot be fetched by id.
+- A UUID not in `poi_id` (another provider's waypoint, or a point this store
+  never listed) → not found, without logging. Only known ids ever cause an
+  ActiveCaptain request.
 - Complete → the projected waypoint.
-- Not complete and online → P0 fetch, awaited up to 10 s, then served;
+- Not complete (still `indexed`, or evicted or cleared) and online → P0 fetch, awaited up to 10 s, then served;
   otherwise not found. Offline → not found.
 
 ### 6.4 Writes
@@ -534,7 +540,8 @@ list and one detail call) that CI does not run.
    return.
 6. Curate Marina fields: template and waypoints change; FSK details form shows
    the new set; the switch-off warning appears.
-7. A route linking an ActiveCaptain waypoint far away: `getResource` P0 fetch, route
+7. A route linking an ActiveCaptain waypoint that was evicted, or lies in a
+   listed cell not yet fetched: `getResource` P0 fetch, route
    draws.
 8. Old plugin enabled alongside: banners show.
 9. Read-only user: status visible, switches disabled, writes 403.

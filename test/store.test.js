@@ -366,42 +366,85 @@ test('nearestCells is fast for a small view and exact at high latitude', () => {
   assert.ok(near.includes('70_-2') && near.includes('70_2'), near.join(' '))
 })
 
-test('every row carries its waypoint id, and the id finds the point', () => {
+test('waypoint ids outlive eviction and Clear viewed; only a point ActiveCaptain dropped is forgotten', () => {
   const { waypointId } = require('../plugin/ac/mapping')
-  const s = new Store({ path: ':memory:' })
-  s.indexCell('38_-77', [{ id: '501', name: 'A', rating: 0, reviewCount: 0, lat: 38.5, lon: -76.5, poiType: 'Marina' }], 1)
-  const raw = rec.simple(502, 'Hazard', 38.6, -76.6)
-  s.saveComplete(normalize(raw), raw, 1)
-  assert.equal(s.acIdForUuid(waypointId('501')), '501', 'indexed rows too (P0 fetch)')
-  assert.equal(s.acIdForUuid(waypointId('502')), '502')
-  assert.equal(s.acIdForUuid(waypointId('502').toUpperCase()), '502', 'ids match without case')
-  assert.equal(s.acIdForUuid(waypointId('503')), undefined)
-  s.close()
+  for (const backend of ['rtree', 'index']) {
+    const s = new Store({ path: ':memory:', forceBackend: backend === 'index' ? 'index' : undefined })
+    const listed = (id, lat) => ({ id, name: id, rating: 0, reviewCount: 0, lat, lon: -76.5, poiType: 'Marina' })
+    s.indexCell('38_-77', [listed('501', 38.5), listed('504', 38.4)], 1)
+    const raw = rec.simple(502, 'Hazard', 38.6, -76.6)
+    s.saveComplete(normalize(raw), raw, 1)
+    const raw3 = rec.simple(503, 'Hazard', 40.6, -76.6)
+    s.saveComplete(normalize(raw3), raw3, 1)
+    assert.equal(s.acIdForUuid(waypointId('501')), '501', `${backend}: indexed rows too (P0 fetch)`)
+    assert.equal(s.acIdForUuid(waypointId('502')), '502')
+    assert.equal(s.acIdForUuid(waypointId('502').toUpperCase()), '502', 'ids match without case')
+    assert.equal(s.acIdForUuid(waypointId('999')), undefined)
+
+    s.evict(0, new Set())
+    assert.equal(s.getState('502'), undefined, 'evicted')
+    assert.equal(s.acIdForUuid(waypointId('502')), '502', `${backend}: id kept after eviction`)
+    s.clearViewed(new Set())
+    assert.equal(s.getState('501'), undefined, 'cleared')
+    assert.equal(s.acIdForUuid(waypointId('501')), '501', `${backend}: id kept after Clear viewed`)
+
+    // Gone from ActiveCaptain: forgotten, with or without a row.
+    s.deletePoi('502')
+    assert.equal(s.acIdForUuid(waypointId('502')), undefined, 'detail gone, no row')
+    assert.equal(s.acIdForUuid(waypointId('503')), '503')
+    s.deletePoi('503')
+    assert.equal(s.acIdForUuid(waypointId('503')), undefined, 'detail gone, with row')
+    s.indexCell('38_-77', [listed('501', 38.5), listed('504', 38.4)], 2)
+    s.indexCell('38_-77', [listed('504', 38.4)], 3)
+    assert.equal(s.acIdForUuid(waypointId('501')), undefined, 'gone from the list')
+    assert.equal(s.acIdForUuid(waypointId('504')), '504')
+    s.close()
+  }
 })
 
-test('a schema 1 store (no uuid column) is migrated on open', () => {
+test('older stores get their ids on open, on both backends', () => {
   const fs = require('node:fs')
   const os = require('node:os')
   const path = require('node:path')
   const { DatabaseSync } = require('node:sqlite')
   const { waypointId } = require('../plugin/ac/mapping')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
-  const file = path.join(dir, 'db.sqlite')
-  const old = new DatabaseSync(file)
-  old.exec(`CREATE TABLE poi (
+  const POI = `CREATE TABLE poi (
     rid INTEGER PRIMARY KEY, ac_id TEXT NOT NULL UNIQUE, poi_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
     lat REAL NOT NULL, lon REAL NOT NULL, cell TEXT NOT NULL, list_sig TEXT, state TEXT NOT NULL DEFAULT 'indexed',
-    stale INTEGER NOT NULL DEFAULT 0, raw BLOB, ac_modified TEXT, fetched_at INTEGER, last_served_at INTEGER)`)
-  old.exec(`INSERT INTO poi (ac_id, poi_type, lat, lon, cell) VALUES ('77', 'Marina', 10, 20, '10_20'), ('78', 'Bridge', 10, 20, '10_20')`)
-  old.close()
-  const s = new Store({ path: file })
-  assert.equal(s.acIdForUuid(waypointId('77')), '77')
-  assert.equal(s.acIdForUuid(waypointId('78')), '78')
-  assert.equal(s.getMeta('schema'), '2')
-  s.close()
-  // Opening again is a no-op.
-  const again = new Store({ path: file })
-  assert.equal(again.acIdForUuid(waypointId('77')), '77')
-  again.close()
-  fs.rmSync(dir, { recursive: true, force: true })
+    stale INTEGER NOT NULL DEFAULT 0, raw BLOB, ac_modified TEXT, fetched_at INTEGER, last_served_at INTEGER)`
+  const ROWS = `INSERT INTO poi (ac_id, poi_type, lat, lon, cell) VALUES ('77', 'Marina', 10, 20, '10_20'), ('78', 'Bridge', 10, 20, '10_20')`
+  // schema 1: no ids at all; dev schema 2: ids in a poi.uuid column, some NULL.
+  const variants = {
+    'schema 1': [POI, ROWS],
+    'uuid column': [
+      POI,
+      ROWS,
+      'ALTER TABLE poi ADD COLUMN uuid TEXT',
+      `UPDATE poi SET uuid = '${waypointId('77')}' WHERE ac_id = '77'`,
+      'CREATE UNIQUE INDEX poi_uuid ON poi(uuid)'
+    ]
+  }
+  for (const [name, ddl] of Object.entries(variants)) {
+    for (const backend of ['rtree', 'index']) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+      const file = path.join(dir, 'db.sqlite')
+      const old = new DatabaseSync(file)
+      for (const sql of ddl) old.exec(sql)
+      old.exec('CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)')
+      old.exec(`INSERT INTO meta VALUES ('schema', '1'), ('backend', '${backend}')`)
+      old.close()
+      const opts = { path: file, forceBackend: backend === 'index' ? 'index' : undefined }
+      const s = new Store(opts)
+      assert.equal(s.backend, backend)
+      assert.equal(s.acIdForUuid(waypointId('77')), '77', `${name}/${backend}`)
+      assert.equal(s.acIdForUuid(waypointId('78')), '78', `${name}/${backend}`)
+      const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
+      assert.ok(!cols.includes('uuid'), `${name}/${backend}: poi.uuid dropped`)
+      s.close()
+      const again = new Store(opts) // a no-op the second time
+      assert.equal(again.acIdForUuid(waypointId('77')), '77')
+      again.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
 })

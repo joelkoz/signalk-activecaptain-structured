@@ -37,14 +37,16 @@ export function waypointsProvider(
       if (!UUID_RE.test(id)) throw new Error(`${id} is not an ActiveCaptain waypoint id`)
       const svc = getService()
       if (!svc) throw new Error(`Waypoint ${id} not found`)
-      // Ids are hashes, so only a point the store has listed can be found;
-      // any other UUID (another provider's waypoint) is turned away here.
-      const acId = svc.store.acIdForUuid(id)
-      if (!acId) throw new Error(`Waypoint ${id} not found`)
       let wp
       try {
-        wp = svc.waypoint(acId)
-        if (!wp && (await svc.engine.fetchNow(acId))) wp = svc.waypoint(acId)
+        // Ids are hashes, so only a point this store has listed or fetched
+        // can be resolved; any other UUID (another provider's waypoint) is
+        // simply not found.
+        const acId = svc.store.acIdForUuid(id)
+        if (acId) {
+          wp = svc.waypoint(acId)
+          if (!wp && (await svc.engine.fetchNow(acId))) wp = svc.waypoint(acId)
+        }
       } catch (e) {
         error(`getResource ${id} failed: ${(e as Error).message}`)
       }

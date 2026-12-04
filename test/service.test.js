@@ -295,6 +295,10 @@ test('the waypoints provider finds points by their UUID, fetching listed ones on
   const lock = rec.lock().pointOfInterest
   store.indexCell('9_9', [{ id: String(lock.id), name: lock.name, rating: 0, reviewCount: 0, lat: 9.5, lon: 9.5, poiType: 'Lock' }], Date.now())
   assert.equal((await p.getResource(id(String(lock.id)))).type, 'actcapt:lock')
+  // Evicted: still found by id, fetched again on demand.
+  store.evict(0, new Set())
+  assert.equal(store.getState('900001'), undefined)
+  assert.equal((await p.getResource(id('900001'))).type, 'actcapt:marina')
   // Another provider's waypoint: not found, quietly.
   await assert.rejects(p.getResource('9f0b2a4e-0000-4000-8000-000000000000'), /not found/)
   assert.deepEqual(errors, [])
