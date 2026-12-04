@@ -178,20 +178,27 @@ schema does.
   1. a rating line: `★ 4.3 · 12 reviews`;
   2. one two-column table: a row per value (depths, lengths, counts, VHF,
      phone, current), links for email (`mailto:`) and website, the address
-     joined with commas, prices with currency, pricing (`PerFoot` → "per
-     foot", `PerMeter` → "per metre", `FlatRate` → "flat rate", any other
-     code in brackets) and date, and **mark rows** that gather `Yes`/`No`/
+     joined with commas, a price row (`3.5 USD per foot as of <date>`:
+     price, currency, pricing with `PerFoot` → "per foot", `PerMeter` →
+     "per metre", `FlatRate` → "flat rate", any other code in brackets; shown
+     when the price, currency or pricing has a value, the date only with
+     them), and **mark rows** that gather `Yes`/`No`/
      `Nearby` and flag fields: `✓ Diesel ✗ Gasoline ✓ Propane (nearby)`.
      Mark rows: Fuel, Shore power, Docks, Dockage, Moorings, Amenities,
      Retail, Services, Business. The table and each row appear only when
      one of their fields has a value;
   3. section notes as paragraphs (`**Fuel:** …`), inserted unescaped
-     (`{{{…}}}`) so their paragraphs survive, like the root description;
+     (`{{{…}}}`) so their paragraphs and numbered lists survive, like the
+     root description. Accepted risk: a note that holds a code fence or an
+     HTML block would swallow what follows it. Checked 2026-12-04 against
+     3,044 stored notes: none has a fence, setext underline, HTML block or
+     heading;
   4. a footer: `[ActiveCaptain page](…) · updated <date>`.
 
   The view does not use `@description`, so the client shows the root
   description as it normally does. Every curatable field has exactly one
-  place in the layout (a test checks it).
+  place in the layout, and every field a template declares is named in its
+  detail view (tests check both).
 - **`summary`** for the types with a `summary` field list (Marina,
   Anchorage, Business, Bridge, Lock): the same fields with short labels,
   joined by ` · `, e.g. `★ 4.3 · Diesel · LOA 30 m · Approach 3 m · VHF 16`
@@ -201,11 +208,14 @@ schema does.
 - **Line breaks.** Mustache drops the whitespace, newline included, of a
   line that holds only section tags. The generator therefore starts every
   piece of content with its newline (`"\n\n"` before a block, `"\n"`
-  before a table row), so the line a newline ends always holds text.
-  Rows built from several fields leave out GFM's optional closing pipe.
-- Size: with the default fields the views add about 43 KB to the templates
-  list (4 KB gzipped); the "has any value" guards (Mustache has no "or")
-  are most of it.
+  before a table row), so the line a newline ends always holds text. A
+  block's leading `"\n\n"` sits inside the section of whichever of its
+  parts shows first, next to that part's text. A test checks that no line
+  but the first is section tags only. Rows built from several parts (marks,
+  address, price) leave out GFM's optional closing pipe.
+- Size: with the default fields the views add about 44 KB to the templates
+  list (4.5 KB gzipped); with every field, 93 KB (11.5 KB gzipped). The "has
+  any value" guards (Mustache has no "or") are most of it.
 
 ## 5. The engine
 
@@ -575,8 +585,11 @@ will not show these points.
   resolver, the Marina fixture gives a rating line, one well-formed table
   (Yes/No/Nearby marks, joined address, spelled-out pricing, no empty rows),
   notes and a footer, with no stray blank lines; a point with nothing for
-  the table renders no table; summary views join only the parts shown; a
-  CR inside a text value stays on its row.
+  the table renders no table; pricing without a price shows, a price date
+  alone does not; a missing first part keeps its block's blank line; summary
+  views join only the parts shown; a CR inside a text value stays on its
+  row. Every declared field is named in the detail view; every tag uses a
+  known specifier; no source line but the first is section tags only.
 - Query: position/distance, bbox (incl. antimeridian), `limit` ordering, probe
   answer, rejection without geo, served-type filter, never `indexed`.
   The same query cases run against **both store backends**: `rtree`, and

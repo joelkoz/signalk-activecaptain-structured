@@ -9,7 +9,8 @@
 // section tags. So every newline here STARTS a piece of content: the line it
 // ends already holds text, and nothing is lost. A block starts with "\n\n"
 // (a blank line before it); a table row starts with "\n". A GFM row needs no
-// closing pipe, so a row built from several fields leaves it out.
+// closing pipe, so the rows built from several parts (marks, address, price)
+// leave it out.
 
 import { FIELD_BY_KEY } from './fields'
 
@@ -50,18 +51,17 @@ interface Part {
   text: string
 }
 
-/** Parts joined by `sep`, with a separator only between parts shown. */
-function join(parts: readonly Part[], sep: string): string {
+/**
+ * Parts joined by `sep`, with a separator only between parts shown. `lead`
+ * goes before the first part shown (a block's "\n\n"); it sits in that
+ * part's own section, next to its text, so no source line is tags only.
+ */
+function join(parts: readonly Part[], sep: string, lead = ''): string {
   return parts
-    .map((p, i) =>
-      sec(
-        p.cond,
-        anyOf(
-          parts.slice(0, i).map((q) => q.cond),
-          sep
-        ) + p.text
-      )
-    )
+    .map((p, i) => {
+      const before = parts.slice(0, i).map((q) => q.cond)
+      return sec(p.cond, (lead ? noneOf(before, lead) : '') + anyOf(before, sep) + p.text)
+    })
     .join('')
 }
 
@@ -264,9 +264,9 @@ const NOTES: readonly [key: string, label: string][] = [
 
 /** Readable forms of ActiveCaptain's pricing codes. */
 const PRICING: readonly [code: string, text: string][] = [
-  ['PerFoot', ' per foot'],
-  ['PerMeter', ' per metre'],
-  ['FlatRate', ' flat rate']
+  ['PerFoot', 'per foot'],
+  ['PerMeter', 'per metre'],
+  ['FlatRate', 'flat rate']
 ]
 
 /** Every field key the detail view can place (for the coverage test). */
@@ -322,16 +322,21 @@ function renderRow(r: Row, has: (k: string) => boolean): { conds: string[]; text
       }
     }
     case 'price': {
-      if (!has(r.price)) return undefined
-      let cell = `{{${r.price}}}`
-      if (has(r.currency)) cell += sec(r.currency, ` {{${r.currency}}}`)
+      // shown when its price, currency or pricing has a value (Business
+      // records carry currency and pricing without a price)
+      const parts: Part[] = []
+      if (has(r.price)) parts.push({ cond: r.price, text: `{{${r.price}}}` })
+      if (has(r.currency)) parts.push({ cond: r.currency, text: `{{${r.currency}}}` })
       if (has(r.pricing)) {
         const eqs = PRICING.map(([code]) => `${r.pricing}|eq:${code}`)
-        cell += PRICING.map(([code, text]) => sec(`${r.pricing}|eq:${code}`, text)).join('')
-        cell += noneOf(eqs, sec(r.pricing, ` ({{${r.pricing}}})`))
+        const known = PRICING.map(([code, text]) => sec(`${r.pricing}|eq:${code}`, text)).join('')
+        parts.push({ cond: r.pricing, text: known + noneOf(eqs, `({{${r.pricing}}})`) })
       }
-      if (has(r.date)) cell += sec(r.date, ` · as of {{${r.date}}}`)
-      return { conds: [r.price], text: sec(r.price, `\n| ${r.label} | ${cell} |`) }
+      if (!parts.length) return undefined
+      // a date alone says nothing: it shows only with one of the others
+      const conds = parts.map((p) => p.cond)
+      if (has(r.date)) parts.push({ cond: r.date, text: anyOf(conds, `as of {{${r.date}}}`) })
+      return { conds, text: anyOf(conds, `\n| ${r.label} | `) + join(parts, ' ') }
     }
   }
 }
@@ -348,7 +353,7 @@ function detailText(has: (k: string) => boolean): string {
       text: sec('reviewCount|eq:1', '1 review') + inv('reviewCount|eq:1', '{{reviewCount}} reviews')
     })
   }
-  if (head.length) blocks.push(anyOf(head.map((p) => p.cond), '\n\n') + join(head, ' · '))
+  if (head.length) blocks.push(join(head, ' · ', '\n\n'))
 
   // the table: a header only when a row shows
   const rows = ROWS.map((r) => renderRow(r, has)).filter((r) => r !== undefined)
@@ -367,7 +372,7 @@ function detailText(has: (k: string) => boolean): string {
   const foot: Part[] = []
   if (has('acUrl')) foot.push({ cond: 'acUrl', text: '[ActiveCaptain page](<{{acUrl|raw}}>)' })
   if (has('lastModified')) foot.push({ cond: 'lastModified', text: 'updated {{lastModified}}' })
-  if (foot.length) blocks.push(anyOf(foot.map((p) => p.cond), '\n\n') + join(foot, ' · '))
+  if (foot.length) blocks.push(join(foot, ' · ', '\n\n'))
 
   return blocks.join('')
 }

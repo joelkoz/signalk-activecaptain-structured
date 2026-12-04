@@ -93,10 +93,22 @@ for (const t of POI_TYPES) {
         const { names, types } = tags(view.text)
         for (const type of types) assert.ok(['#', '^', '/', 'name', '&'].includes(type), `${name}: ${type} tag`)
         for (const n of names) {
-          const field = n.split('|')[0]
+          const bar = n.indexOf('|')
+          const field = bar < 0 ? n : n.slice(0, bar)
+          const spec = bar < 0 ? '' : n.slice(bar + 1)
           assert.ok(field in tpl.schema.properties, `${t} ${name}: ${n} is declared`)
           assert.match(field, /^[A-Za-z_][A-Za-z0-9_:-]*$/)
+          assert.match(spec, /^(|raw|value|eq:.+)$/, `${t} ${name}: ${n} has a known specifier`)
         }
+        // Mustache drops a line that holds only section tags, newline
+        // included; only the first line may (its loss is a leading newline).
+        view.text.split('\n').slice(1).forEach((line, i) => {
+          assert.ok(!/^(\{\{[#^/][^}]*\}\})+$/.test(line), `${t} ${name}: line ${i + 2} is section tags only`)
+        })
+      }
+      if (tpl.views?.detail) {
+        const named = new Set(tags(tpl.views.detail.text).names.map((n) => n.split('|')[0]))
+        for (const k of Object.keys(tpl.schema.properties)) assert.ok(named.has(k), `${t}: ${k} is shown`)
       }
     })
   }
@@ -135,7 +147,7 @@ test('the marina detail view renders a rating line, one table, notes and a foote
   assert.ok(table.includes('| Website | [https://www.example.org](<https://www.example.org>) |'))
   assert.ok(table.includes('| Address | 1 Dock Street, Harbourtown, US'), 'address joined, no stray commas')
   assert.ok(table.includes('| Fuel | ✓ Diesel ✗ Gasoline ✓ Propane (nearby) '), 'Yes, No and Nearby marks')
-  assert.ok(table.includes('| Transient dockage | 3\\.5 USD per foot · as of 2025-02-01T00:00:00.000Z |'))
+  assert.ok(table.includes('| Transient dockage | 3\\.5 USD per foot as of 2025-02-01T00:00:00.000Z'))
   assert.ok(table.includes('| Shore power | ✓ 30 A ✓ 50 A '))
   assert.ok(table.includes('| Moorings | ✗ Available '))
   assert.ok(!table.some((r) => r.startsWith('| Mooring |')), 'no price: no mooring price row')
@@ -149,6 +161,37 @@ test('an unknown pricing code is shown as given; a known one is spelled out', ()
   assert.match(marinaView().out, /3\\\.5 USD per foot/)
   const out = marinaView({ dockage: { ...rec.marina().dockage, pricingOption: 'PerNight' } }).out
   assert.match(out, /3\\\.5 USD \(PerNight\)/)
+})
+
+test('a business with pricing but no price still shows it', () => {
+  const fields = allFields('Business')
+  const tpl = m.buildTemplate('Business', fields)
+  const n = m.normalize({
+    ...rec.simple(900020, 'Business', 10, 20),
+    dockage: { id: 900020, currency: 'EUR', pricingOption: 'PerMeter', distanceUnit: 'Meter' }
+  })
+  const out = render(tpl.views.detail.text, tpl, m.projectWaypoint(n, fields))
+  assert.ok(out.includes('\n| Transient dockage | EUR per metre'), out)
+})
+
+test('a price date alone shows no price row', () => {
+  const fields = allFields('Marina')
+  const tpl = m.buildTemplate('Marina', fields)
+  const n = m.normalize({
+    ...rec.simple(900021, 'Marina', 10, 20),
+    dockage: { id: 900021, priceDate: '2025-02-01T00:00:00', distanceUnit: 'Meter' }
+  })
+  const out = render(tpl.views.detail.text, tpl, m.projectWaypoint(n, fields))
+  assert.ok(!out.includes('|') && !out.includes('as of'), out)
+})
+
+test('a missing first part keeps the blank line before its block', () => {
+  const fields = allFields('Marina')
+  const tpl = m.buildTemplate('Marina', fields)
+  const wp = m.projectWaypoint(m.normalize(rec.marina()), fields)
+  delete wp.feature.properties.acUrl
+  const out = render(tpl.views.detail.text, tpl, wp)
+  assert.match(out, /\n\nupdated [^\n]+$/, 'footer is its own paragraph')
 })
 
 test('a point with nothing for the table renders no table and no blank lines', () => {
@@ -175,7 +218,7 @@ test('summary views join only the parts shown', () => {
   assert.equal(render(lockTpl.views.summary.text, lockTpl, l), '\\+1 555 0199')
 })
 
-test('text with line breaks stays on its table row', () => {
+test('a CR inside an address renders on one table row', () => {
   const contact = { ...rec.marina().contact, addressStreet: '1 Dock Street\rPO Box 2' }
   const { out } = marinaView({ contact })
   assert.ok(out.includes('| Address | 1 Dock Street PO Box 2, Harbourtown, US'), out)
