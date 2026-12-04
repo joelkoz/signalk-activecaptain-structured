@@ -587,8 +587,9 @@ will not show these points.
   changes schema and bag together.
 - Views: the detail layout places every curatable field once; for every
   type and both the default and the full field set, views name only
-  declared fields and use only plain Mustache tags; rendered with a §1.7
-  resolver, the Marina fixture gives a rating line, one well-formed table
+  declared fields, use only plain Mustache tags and pass the reference
+  validator (`signalk-template-views`) with no errors or warnings; rendered
+  through that package, the Marina fixture gives a rating line, one well-formed table
   (Yes/No/Nearby marks, joined address, spelled-out pricing, no empty rows),
   notes and a footer, with no stray blank lines; a point with nothing for
   the table renders no table; pricing without a price shows, a price date

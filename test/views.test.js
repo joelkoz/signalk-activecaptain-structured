@@ -1,14 +1,13 @@
 'use strict'
 // Template views (RFC #3407 §1.7): what they name, and what they render.
 //
-// The renderer here follows §1.7 for the cases these views use: presence
-// sections, `eq` in sections, `raw`, Markdown escaping and a unit suffix for
-// quantities. It cannot print a boolean or a comparison (§1.7 prints Yes/No,
-// while a section tests it), so a test checks the views never do. Hosts use
-// the reference renderer.
+// Views render through signalk-template-views, the reference renderer for
+// §1.7. Its default formatter prints a quantity bare; the host formatter here
+// adds the base unit, as a host showing metres would.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const Mustache = require('mustache')
+const tv = require('signalk-template-views')
 
 const m = require('../plugin/ac/mapping')
 const { FIELDS } = require('../plugin/ac/fields')
@@ -16,45 +15,14 @@ const { POI_TYPES } = require('../plugin/ac/types')
 const { detailLayoutKeys, summaryLayoutKeys } = require('../plugin/ac/views')
 const rec = require('./fixtures/records')
 
-function mdEscape(s) {
-  return String(s)
-    .replace(/\r\n?|\n/g, ' ')
-    .replace(/[\\`*_[\]<>|~&]/g, '\\$&')
-    .replace(/^([>=])/, '\\$1')
-    .replace(/^([#+-])(?=[ \t]|$)/, '\\$1')
-    .replace(/^(\d+)([.)])(?=[ \t]|$)/, '$1\\$2')
-}
-
-function display(schema, v) {
-  if (v === undefined || v === null || v === '') return ''
-  if (schema.type === 'boolean') return v
-  if (schema['x-sk-category']) return `${v} m`
-  return String(v)
-}
-
-/** A lazy context resolving §1.7 tag names against one waypoint. */
-function context(tpl, wp) {
-  const props = tpl.schema.properties
-  const bag = wp.feature.properties
-  const shows = (v) => v !== '' && v !== false && v !== undefined
-  const get = (key) => {
-    if (key.includes(',')) return key.split(',').some((k) => shows(get(k.trim())))
-    if (key.startsWith('@')) return ''
-    const bar = key.indexOf('|')
-    const name = bar < 0 ? key : key.slice(0, bar)
-    const spec = bar < 0 ? '' : key.slice(bar + 1)
-    const schema = props[name]
-    if (!schema) return ''
-    const v = bag[name]
-    if (spec.startsWith('eq:')) return v !== undefined && String(v) === spec.slice(3)
-    if (spec === 'raw') return v === undefined ? '' : String(v)
-    return display(schema, v)
-  }
-  return new Proxy({}, { has: () => true, get: (_, k) => (typeof k === 'string' ? get(k) : undefined) })
+const FORMATTERS = {
+  number: (v, req) => (req.category ? (req.symbol ? `${v} m` : String(v)) : null)
 }
 
 function render(text, tpl, wp) {
-  return Mustache.render(text, context(tpl, wp), {}, { escape: mdEscape })
+  const r = tv.renderText(text, tpl, wp, { formatters: FORMATTERS })
+  assert.ok(r.ok, `render failed: ${r.reason} ${r.error ?? ''}`)
+  return r.markdown
 }
 
 /** Every tag name in a Mustache template, with the token types used. */
@@ -99,6 +67,9 @@ for (const t of POI_TYPES) {
   for (const [mode, fields] of Object.entries(MODES)) {
     test(`${t} views (${mode} fields) name only declared fields and use plain Mustache`, () => {
       const tpl = m.buildTemplate(t, fields(t))
+      const { errors, warnings } = tv.validateViews(tpl)
+      assert.deepEqual(errors, [], `${t}: validation errors`)
+      assert.deepEqual(warnings, [], `${t}: validation warnings`)
       for (const [name, view] of Object.entries(tpl.views ?? {})) {
         assert.ok(['detail', 'summary'].includes(name))
         assert.equal(typeof view.text, 'string')
