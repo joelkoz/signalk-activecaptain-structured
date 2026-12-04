@@ -441,7 +441,8 @@ test('a store written under another schema is deleted on open and starts empty',
     ],
     'no meta': ['CREATE TABLE poi (rid INTEGER PRIMARY KEY, ac_id TEXT)', `INSERT INTO poi (ac_id) VALUES ('77')`],
     'meta of another shape': ['CREATE TABLE meta (name TEXT)'],
-    'not a database': 'this is not SQLite'
+    'not a database': 'this is not SQLite',
+    malformed: 'truncate' // a current store cut short: SQLITE_CORRUPT
   }
   for (const [name, ddl] of Object.entries(variants)) {
     for (const backend of ['rtree', 'index']) {
@@ -449,7 +450,15 @@ test('a store written under another schema is deleted on open and starts empty',
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
       const file = path.join(dir, 'db.sqlite')
       fs.writeFileSync(path.join(dir, 'settings.json'), '{}')
-      if (typeof ddl === 'string') fs.writeFileSync(file, ddl)
+      if (ddl === 'truncate') {
+        const good = new Store({ path: file })
+        for (let i = 0; i < 50; i++) {
+          const raw = rec.simple(1000 + i, 'Marina', 10, 20)
+          good.saveComplete(normalize(raw), raw, 1)
+        }
+        good.close()
+        fs.truncateSync(file, 100)
+      } else if (typeof ddl === 'string') fs.writeFileSync(file, ddl)
       else {
         const old = new DatabaseSync(file)
         for (const sql of ddl) old.exec(sql)
@@ -463,7 +472,7 @@ test('a store written under another schema is deleted on open and starts empty',
       assert.equal(s.db.prepare('SELECT count(*) n FROM poi').get().n, 0, `${name}: starts empty`)
       const cols = s.db.prepare('PRAGMA table_info(poi)').all().map((c) => c.name)
       assert.ok(cols.includes('state') && !cols.includes('uuid'), `${name}: current columns`)
-      assert.ok(logs.some((m) => /store deleted/.test(m)), `${name}: logged`)
+      assert.ok(logs.some((m) => /^store .*: deleted/.test(m)), `${name}: logged`)
       const raw = rec.simple(5, 'Marina', 10, 20)
       s.saveComplete(normalize(raw), raw, 1)
       s.close()
@@ -487,5 +496,20 @@ test('a store that cannot be read for another reason is never deleted', () => {
   fs.mkdirSync(file) // a directory where the file should be: cannot open
   assert.throws(() => new Store({ path: file }))
   assert.ok(fs.statSync(file).isDirectory(), 'left in place')
+  fs.rmSync(file, { recursive: true })
+
+  // a current store locked by another connection: busy, kept with its data
+  const good = new Store({ path: file })
+  good.setMeta('marker', 'kept')
+  good.close()
+  const { DatabaseSync } = require('node:sqlite')
+  const lock = new DatabaseSync(file)
+  lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO meta VALUES ('locked', '1')")
+  assert.throws(() => new Store({ path: file }), (e) => (e.errcode & 0xff) === 5)
+  lock.exec('COMMIT')
+  lock.close()
+  const again = new Store({ path: file })
+  assert.equal(again.getMeta('marker'), 'kept')
+  again.close()
   fs.rmSync(dir, { recursive: true, force: true })
 })

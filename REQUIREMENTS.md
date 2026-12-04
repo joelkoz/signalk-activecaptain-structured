@@ -197,10 +197,12 @@ Only `complete` rows are ever served (decision: complete or absent).
 
 No build migrates another build's store: the store is a cache, and nothing has
 been released. On open, a store file whose `meta` schema differs from the
-code's, that has no `meta`, or that is not a readable SQLite store (corrupt,
-not a database) is deleted, logged via `app.debug`, and created again empty.
-Any other open error (busy, locked, I/O) is thrown, never a deletion. The pre-fetch selection lives in settings, so selected cells are
-listed and fetched again by themselves; viewed areas refill when viewed.
+code's, that has no `meta`, or whose header or schema cannot be read (not a
+database, a malformed file, a `meta` of another shape) is deleted, logged via
+`app.debug` with the reason, and created again empty. Any other open error
+(busy, locked, read-only, I/O) is thrown and never causes a deletion. The
+pre-fetch selection lives in settings, so selected cells are listed and
+fetched again by themselves; viewed areas refill when viewed.
 
 ### 5.2 Work queue
 
@@ -336,8 +338,8 @@ A hash only works one way, so the store keeps each id in `poi_id` to map it
 back to the ActiveCaptain id. A reference resolves on a server that has listed
 or fetched the point, even after the point was evicted or cleared. On a
 server that never has (a fresh install, or a route copied from another
-server) it resolves once the area is viewed or pre-fetched. The ActiveCaptain id itself is in `acUrl` when
-that field is switched on.
+server) it resolves once the area is viewed or pre-fetched. The ActiveCaptain
+id itself is in `acUrl` when that field is switched on.
 
 ### 6.2 `listResources(query)`
 
@@ -528,6 +530,10 @@ will not show these points.
   `index` forced through an injectable option. Results must be identical. A
   separate test checks that the open-time probe picks `index` when rtree
   creation throws `no such module: rtree`.
+- Store open: a store of another schema, with no `meta`, or whose header or
+  schema cannot be read is deleted and starts empty (both backends, no WAL
+  or SHM left, settings kept); a current store is kept; a store that is
+  locked or cannot be opened throws and is kept with its data.
 - Queue: priority order, nearest-first, P1 re-prioritisation, switched-off
   types not queued.
 - Rate limiter and backoff (fake timers); offline detection and resume.

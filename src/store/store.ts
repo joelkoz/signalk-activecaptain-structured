@@ -91,18 +91,24 @@ export function listSig(p: Pick<ListedPoi, 'name' | 'rating' | 'reviewCount'>): 
   return `${p.name}|${p.rating}|${p.reviewCount}`
 }
 
-/** SQLite result codes meaning the file is no usable store: CORRUPT, NOTADB. */
+/**
+ * SQLite primary result codes meaning the file is no usable store: CORRUPT,
+ * NOTADB. CORRUPT also covers a schema an older SQLite cannot parse (e.g.
+ * STRICT tables), so keep the store's DDL to plain SQL.
+ */
 const UNREADABLE = new Set([11, 26])
+const SQLITE_ERROR = 1
 
 /**
- * Deletes a store file written under another schema, or one that is not a
- * readable store, so it refills from ActiveCaptain. The plugin is unreleased:
+ * Deletes a store file written under another schema, or one whose header or
+ * schema cannot be read, so it refills from ActiveCaptain. The plugin is unreleased:
  * stores are caches, and no build migrates another build's store. Any other
  * error (busy, locked, I/O) is thrown, so a good store is never deleted.
  */
 function discardOutdatedStore(path: string, log?: (msg: string) => void): void {
   if (path === ':memory:' || !existsSync(path)) return
   let schema: string | undefined
+  let unreadable: string | undefined
   let db: DatabaseSync | undefined
   try {
     db = new DatabaseSync(path)
@@ -110,14 +116,17 @@ function discardOutdatedStore(path: string, log?: (msg: string) => void): void {
     if (hasMeta) schema = (db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v
   } catch (e) {
     const err = e as { errcode?: number; message?: string }
-    const unreadable = UNREADABLE.has((err.errcode ?? 0) & 0xff) || /no such column/i.test(String(err.message))
-    if (!unreadable) throw e
+    const code = (err.errcode ?? 0) & 0xff // Node reports extended codes
+    const badMeta = code === SQLITE_ERROR && /no such column/i.test(String(err.message))
+    if (!UNREADABLE.has(code) && !badMeta) throw e
+    unreadable = String(err.message)
   } finally {
     db?.close()
   }
   if (schema === SCHEMA_VERSION) return
   for (const f of [path, `${path}-wal`, `${path}-shm`]) rmSync(f, { force: true })
-  log?.(`store schema ${schema ?? 'unknown'} is not ${SCHEMA_VERSION}: store deleted, it refills from ActiveCaptain`)
+  const why = unreadable ? `unreadable (${unreadable})` : `schema ${schema ?? 'unknown'} is not ${SCHEMA_VERSION}`
+  log?.(`store ${why}: deleted, it refills from ActiveCaptain`)
 }
 
 export class Store {
