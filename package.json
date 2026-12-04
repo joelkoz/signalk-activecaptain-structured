@@ -27,11 +27,11 @@
   ],
   "signalk-plugin-enabled-by-default": true,
   "signalk": {
-    "displayName": "ActiveCaptain Points of Interest",
+    "displayName": "ActiveCaptain - Structured Waypoints",
     "appIcon": "assets/icon.png",
     "screenshots": [],
     "appstore": {
-      "displayName": "ActiveCaptain Points of Interest",
+      "displayName": "ActiveCaptain - Structured Waypoints",
       "categories": [
         "chart-plotters"
       ],
@@ -39,7 +39,7 @@
       "description": "Garmin ActiveCaptain marinas, anchorages, bridges, hazards and more as structured waypoints, with typed fields for each POI type. Points are stored locally so they stay available offshore, and you choose which fields each type shows."
     },
     "webapp": {
-      "name": "ActiveCaptain Points of Interest",
+      "name": "ActiveCaptain - Structured Waypoints",
       "description": "Pre-fetch areas and choose fields for ActiveCaptain waypoints",
       "location": "/signalk-activecaptain-structured/"
     }

@@ -1,4 +1,4 @@
-# ActiveCaptain Points of Interest for Signal K
+# ActiveCaptain - Structured Waypoints
 
 Garmin ActiveCaptain marinas, anchorages, bridges, hazards, locks and more, as
 **structured waypoints** on your Signal K chart plotter. Each kind of point has
@@ -39,7 +39,7 @@ server's Plugin Config.
 Your waypoint list shows the points with the rest of your waypoints. Show or
 hide them there as usual.
 
-**The ActiveCaptain web app** (Webapps → ActiveCaptain Points of Interest, or
+**The ActiveCaptain web app** (Webapps → ActiveCaptain - Structured Waypoints, or
 from the panel) has two tabs:
 
 - **Pre-fetch areas**: a 1° grid over a map. Click cells (or tick *Drag to

@@ -75,14 +75,14 @@ export = function activeCaptainPlugin(app: App) {
 
   return {
     id: PLUGIN_ID,
-    name: 'ActiveCaptain Points of Interest',
+    name: 'ActiveCaptain - Structured Waypoints',
     description:
       'ActiveCaptain points of interest as structured waypoints. Settings are in the ActiveCaptain panel in Freeboard-SK and in the ActiveCaptain web app.',
 
     schema: () => ({
       type: 'object',
       description:
-        'Nothing to configure here. Choose which POI types to show in the ActiveCaptain panel in Freeboard-SK; pick pre-fetch areas and fields in the "ActiveCaptain Points of Interest" web app.',
+        'Nothing to configure here. Choose which POI types to show in the ActiveCaptain panel in Freeboard-SK; pick pre-fetch areas and fields in the "ActiveCaptain - Structured Waypoints" web app.',
       properties: {}
     }),
 

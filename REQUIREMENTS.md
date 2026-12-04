@@ -41,7 +41,7 @@ There is no server plugin-config UI: settings live in the panel and web app.
 | Item | Value |
 |---|---|
 | npm name / plugin id | `signalk-activecaptain-structured` |
-| `signalk.displayName` | "ActiveCaptain Points of Interest" (proposal) |
+| `signalk.displayName` | "ActiveCaptain - Structured Waypoints" |
 | keywords | `signalk-node-server-plugin`, `signalk-webapp`, `signalk-category-plotter-extensions`, `signalk-category-chart-plotters` |
 | `signalk-plugin-enabled-by-default` | `true`: it works with no configuration (viewed areas fill automatically) |
 | Node | `>=24` (Signal K community baseline; `node:sqlite` with no native dependency, so nothing to compile at install). Venus OS v3.80+ ships its own armv7 Node 24; R*Tree there is untested (fallback in §5.1) |

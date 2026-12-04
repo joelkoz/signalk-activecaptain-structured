@@ -58,7 +58,7 @@ function App() {
   return (
     <div className="app">
       <header>
-        <h1>ActiveCaptain Points of Interest</h1>
+        <h1>ActiveCaptain - Structured Waypoints</h1>
         <nav>
           <button className={tab === 'prefetch' ? 'tab active' : 'tab'} onClick={() => choose('prefetch')}>
             Pre-fetch areas
