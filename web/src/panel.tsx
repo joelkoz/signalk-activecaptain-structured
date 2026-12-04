@@ -149,7 +149,7 @@ function Panel() {
       </ul>
       <div className="muted small">Switches apply straight away.</div>
 
-      <button className="primary wide" onClick={() => void openWebApp()}>
+      <button className="primary wide" title="Pre-fetch areas and fields" onClick={() => void openWebApp()}>
         Configuration…
       </button>
       <div className="muted small attribution">Data: Garmin ActiveCaptain community.</div>
