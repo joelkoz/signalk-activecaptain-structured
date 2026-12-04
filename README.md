@@ -1,34 +1,27 @@
 # ActiveCaptain - Structured Waypoints
 
-Garmin ActiveCaptain marinas, anchorages, bridges, hazards, locks and more, as
-**structured waypoints** on your Signal K chart plotter. Each kind of point has
-its own template, so a marina shows its fuel, dockage, depth and VHF channel as
-proper fields in your units, rather than a block of text.
+Adds Garmin ActiveCaptain Points of Interest (POIs) to your Signal K chart plotter as *searchable*, navigable **structured waypoints**. Choose from marinas, anchorages, bridges, hazards, locks and more. Each kind of POI has its own waypoint template, so a marina shows its fuel, dockage, depth and VHF channel as proper fields that you can search and filter by.
 
-- Points are **stored on your server**, so they are still there offshore.
+- Points are **stored on your server**, so they are available offshore.
 - Areas you look at in the chart plotter are fetched automatically. Pick extra
   areas to **pre-fetch** before a trip.
-- Choose, per kind of point, **which fields** it shows (rating for marinas but
-  not for bridges, say).
+- Choose, per kind of point, **which fields** it shows (e.g. a rating for marinas, but
+  not for bridges).
 - Turn whole kinds of points **on or off** for every device on the server.
 
-It replaces `signalk-activecaptain-resources`, which showed the same points as
-notes. Remove or disable that plugin, or every point appears twice.
+This plugin replaces previous ActiveCaptain plugins such as `signalk-activecaptain-resources`, which show the same points as **notes**. Remove or disable it, or every point appears twice.
 
 ## Requirements
 
 - Signal K server 2.31 or later recommended (so users with read/write access,
   not just admins, can change the settings). Node.js 24 or later.
 - [Freeboard-SK](https://github.com/SignalK/freeboard-sk) with structured
-  waypoint templates and area loading of large waypoint sources (the 3.6
-  series). Older chart plotters that only show notes will not show these
-  points.
+  waypoint template support (v3.6 or later). Older chart plotters that only show notes will not show the data fields.
 - An internet connection to fetch points. Stored points work without one.
 
 ## Using it
 
-The plugin is enabled when you install it; there is nothing to configure in the
-server's Plugin Config.
+The plugin is enabled when you install it. Configure it using the included web app or directly from the included Freeboard-SK panel.
 
 **In Freeboard-SK**, press the **ActiveCaptain** button on the chart toolbar:
 
