@@ -32,6 +32,8 @@ server's Plugin Config.
 
 **In Freeboard-SK**, press the **ActiveCaptain** button on the chart toolbar:
 
+![The ActiveCaptain panel in Freeboard-SK, with marinas, anchorages and bridges switched on](./docs/screenshots/1_activecaptain.jpg)
+
 - see whether the plugin is online and how much is still being fetched;
 - switch each kind of point on or off (for every device on this server);
 - open **Configuration…** to pick pre-fetch areas and the fields each kind
@@ -43,12 +45,17 @@ hide them there as usual.
 **The ActiveCaptain web app** (Webapps → ActiveCaptain - Structured Waypoints, or
 from the panel) has two tabs:
 
+![Pre-fetch areas: selected 1° squares over South Florida, each a numbered block](./docs/screenshots/2_activecaptain.jpg)
+
 - **Pre-fetch areas**: a 1° grid over a map. Click squares (or tick *Drag to
   select* and drag across them) to fetch them in full and keep them up to date.
   Each selected square is a numbered block (Block 01, 02, …, in the order you
   picked them), and it fills green from the bottom as its points are fetched.
   You can also set how fast points are fetched, when they are refreshed, and
   how much disk the store may use.
+
+![Fields to include for the Marina template, grouped into sections with their own switches](./docs/screenshots/3_activecaptain.jpg)
+
 - **Fields to include**: pick a template (Marina, Anchorage, …) and tick the
   fields its points should carry. Changes in a section take effect when you
   press that section's **Save**; **Cancel** undoes them and **Reset to

@@ -29,7 +29,11 @@
   "signalk": {
     "displayName": "ActiveCaptain - Structured Waypoints",
     "appIcon": "assets/icon.png",
-    "screenshots": [],
+    "screenshots": [
+      "./docs/screenshots/1_activecaptain.jpg",
+      "./docs/screenshots/2_activecaptain.jpg",
+      "./docs/screenshots/3_activecaptain.jpg"
+    ],
     "appstore": {
       "displayName": "ActiveCaptain - Structured Waypoints",
       "categories": [
