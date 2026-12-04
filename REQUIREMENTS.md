@@ -441,8 +441,9 @@ Contents:
 2. **Status line**: Online · 1/s · queue 312, or Offline, serving the store.
 3. **Serve switches**: one row per POI type with its icon, count stored, and a
    switch (server-wide; readwrite users only, others see it disabled).
-4. **Pre-fetch areas and fields…**: opens the `actcapt-webapp` panel in a
-   host window (`windows`) when available, else the web app in a new tab.
+4. **Configuration…** (pre-fetch areas and fields): opens the
+   `actcapt-webapp` panel in a host window (`windows`) when available, else
+   the web app in a new tab.
 
 Settings writes from the panel and the web app re-read the settings first
 (read-modify-write), so neither overwrites a change the other made.

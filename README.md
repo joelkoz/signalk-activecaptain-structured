@@ -34,7 +34,8 @@ server's Plugin Config.
 
 - see whether the plugin is online and how much is still being fetched;
 - switch each kind of point on or off (for every device on this server);
-- open **Pre-fetch areas and fields…**.
+- open **Configuration…** to pick pre-fetch areas and the fields each kind
+  of point shows.
 
 Your waypoint list shows the points with the rest of your waypoints. Show or
 hide them there as usual.
