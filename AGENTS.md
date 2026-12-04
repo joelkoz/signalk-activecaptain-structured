@@ -123,3 +123,50 @@ runs it. Run it sparingly.
 - **Docs stay standalone.** Cite specs by their public home (issue or repo),
   never by a path on a developer's machine.
 - **No version bumps in contributor PRs.** Releases are cut from `v*` tags.
+
+## Code review: every change, before it is pushed
+
+Changes go straight to `main`, so a push here is a merge. Every change that
+touches code therefore gets a fresh-context code review **before it is
+pushed**. It costs no hosted review budget. A change
+to documentation alone has no code to review; skip it.
+
+The session that wrote a change reads its own intent into the diff, so the
+review is done by someone else:
+
+1. **Commit locally, don't push.** `npm test` passes. The review covers the
+   unpushed commits, `origin/main..HEAD`. Check that the range holds only this
+   change's commits and the working tree is clean.
+2. **Hand it to a fresh reviewer.** Start a separate agent with an empty
+   context, on the most capable model available. Make it a code reviewer
+   covering correctness, readability, architecture, security and performance.
+   Give it only:
+   - the checkout path and the commit range;
+   - what the change is for: the issue, or a one-line statement of intent, so
+     it can judge whether the code does what was asked, not just style;
+   - this file and `REQUIREMENTS.md`, as the rules the change must follow.
+
+   **Never give it the author's reasoning**: no design notes, no "I did X
+   because Y", no known limitations. They make the reviewer agree with the
+   author. It works **read-only**: no edits, commits, pushes or installs. It
+   may run `npm test` to check a finding.
+3. **Get findings in a fixed shape**, most severe first: severity (Critical,
+   Major, Minor or Nit), `path:line`, the problem and the input or state that
+   triggers it, the suggested fix, and its confidence. "No findings" comes
+   with a list of what was checked. Keep the report outside the repository.
+4. **The authoring session triages.** It holds the context, so it verifies
+   each finding against the code before acting; the reviewer read the diff
+   cold and can be wrong. Every finding gets one disposition:
+   - **Fix:** a new local commit, still before the push.
+   - **Reject:** a one-line reason. Keep it: a hosted reviewer often raises
+     the same point, and the rebuttal is already written.
+   - **Ask the maintainer:** product or scope calls, not correctness.
+
+   `npm test` must be green again after the fixes.
+5. **A second round is the exception.** Review again only when the fixes were
+   substantial: new logic or a changed approach, not nit cleanups. Two rounds
+   at most.
+6. **Report** one row per finding: severity, location, problem, and its
+   disposition (fixed, rejected with the reason, or the question for the
+   maintainer). Questions go first. Push only after that, with the
+   maintainer's OK.
