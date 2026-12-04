@@ -42,10 +42,12 @@ hide them there as usual.
 **The ActiveCaptain web app** (Webapps → ActiveCaptain - Structured Waypoints, or
 from the panel) has two tabs:
 
-- **Pre-fetch areas**: a 1° grid over a map. Click cells (or tick *Drag to
+- **Pre-fetch areas**: a 1° grid over a map. Click squares (or tick *Drag to
   select* and drag across them) to fetch them in full and keep them up to date.
-  Each cell shows how much is fetched. You can also set how fast points are
-  fetched, when they are refreshed, and how much disk the store may use.
+  Each selected square is a numbered block (Block 01, 02, …, in the order you
+  picked them), and it fills green from the bottom as its points are fetched.
+  You can also set how fast points are fetched, when they are refreshed, and
+  how much disk the store may use.
 - **Fields**: pick a template (Marina, Anchorage, …) and tick the fields its
   points should carry. Reload Freeboard to see a change.
 

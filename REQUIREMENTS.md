@@ -383,9 +383,9 @@ every device.
 
 | Method + path | Access | Use |
 |---|---|---|
-| `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type |
+| `GET /status` | `readonly` | online, queue depth by priority, rate, store size, store backend (`rtree`/`index`), counts by type, and the cell being listed with the points found in it so far (`listing`) |
 | `GET /settings` · `PUT /settings` | `readonly` · `readwrite` | the §7.1 document (validated; unknown keys rejected) |
-| `GET /cells?bbox=…` | `readonly` | cells in view with state, counts, age, progress |
+| `GET /cells?bbox=…` | `readonly` | cells in view with state, counts, age, progress, and `listing` (points found so far) for the cell being listed |
 | `POST /cells/:id/refresh` | `readwrite` | §5.6 Refresh now |
 | `GET /fields` | `readonly` | the field catalogue (keys, titles, kinds, per-type presence and defaults) |
 | `DELETE /store/viewed` | `readwrite` | Clear viewed-only data |
@@ -423,8 +423,15 @@ Two tabs, React + Leaflet (OpenSeaMap base layer, as charts-provider-simple's
 NOAA tab):
 
 - **Pre-fetch**: a 1° grid over the map. Click or drag to select or deselect
-  cells. Each cell shows a fill for detail progress, its point count and its
-  age; a side list shows selected cells with Refresh now. A footer shows the
+  cells. A selected cell is a **block**, numbered in selection order (`01`,
+  `02`, …, kept in that order in `settings.cells`; removing one renumbers the
+  rest). The map shows each block's number large and red at its centre, and
+  fills the block green from the bottom in proportion to detail progress
+  (complete / indexed), blue above. Counts and age are in the tooltip. A side
+  list shows "Block NN" with a progress bar, counts, age and Refresh now.
+  Listing a dense block takes many requests (one per cluster), so while a
+  block is being listed its outline pulses and its line reads "Listing… N
+  points found so far" (`listing` in `GET /cells` and `GET /status`). A footer shows the
   queue, rate and store size, with the rate, max age and disk cap settings.
 - **Fields**: a template picker (one per POI type), then the template's fields
   grouped by section, **each field with its own checkbox** (the unit of

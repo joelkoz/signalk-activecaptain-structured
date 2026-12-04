@@ -79,6 +79,8 @@ export function registerRoutes(
       const ids = new Set([...cellsForBbox(bbox, 2000), ...selected])
       const queued = new Set<string>()
       for (const id of ids) if (svc.engine.queue.has(`list:${id}`)) queued.add(id)
+      const active = svc.engine.status().listing
+      const listing = (id: string) => (active?.cell === id ? active.found : null)
       const cells = svc.store.getCells([...ids]).map((c) => ({
         id: c.cellId,
         listedAt: c.listedAt ? new Date(c.listedAt).toISOString() : null,
@@ -86,12 +88,22 @@ export function registerRoutes(
         complete: c.complete,
         error: c.lastError,
         selected: selected.has(c.cellId),
-        queued: queued.has(c.cellId)
+        queued: queued.has(c.cellId),
+        listing: listing(c.cellId)
       }))
       const known = new Set(cells.map((c) => c.id))
       for (const id of selected) {
         if (!known.has(id)) {
-          cells.push({ id, listedAt: null, indexed: 0, complete: 0, error: null, selected: true, queued: queued.has(id) })
+          cells.push({
+            id,
+            listedAt: null,
+            indexed: 0,
+            complete: 0,
+            error: null,
+            selected: true,
+            queued: queued.has(id),
+            listing: listing(id)
+          })
         }
       }
       res.json({ cells })

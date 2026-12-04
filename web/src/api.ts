@@ -34,6 +34,8 @@ export interface Status {
   online: boolean
   offlineSince: string | null
   activity: string
+  /** The cell being listed now, and the points found in it so far. */
+  listing: { cell: string; found: number } | null
   queue: { p0: number; p1: number; p2: number; p3: number; total: number }
   ratePerSecond: number
   backoffMs: number
@@ -56,6 +58,8 @@ export interface CellState {
   error: string | null
   selected: boolean
   queued: boolean
+  /** Points found so far while this cell is being listed; null otherwise. */
+  listing: number | null
 }
 
 export interface FieldInfo {

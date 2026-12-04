@@ -34,8 +34,10 @@ test('listCell splits clusters at higher zoom and keeps points inside the cell',
     return json({ pointsOfInterest: [entry(10, 'Marina', 38.2499, -76.966), entry(11, 'Business', 38.2501, -76.9655), entry(1, 'Marina', 38.5, -76.5)] })
   }
   const c = new AcClient({ userAgent: 'test', limiter: new RateLimiter(3, fastClock), fetch })
-  const got = await c.listCell({ south: 38, north: 39, west: -77, east: -76 })
+  const progress = []
+  const got = await c.listCell({ south: 38, north: 39, west: -77, east: -76 }, undefined, (n) => progress.push(n))
   assert.deepEqual(got.points.map((p) => p.id).sort(), ['1', '10', '11'])
+  assert.deepEqual(progress, [1, 3], 'points found so far, after each request')
   assert.deepEqual(got.unresolved, [])
   assert.equal(calls.length, 2)
   assert.equal(calls[1].zoomLevel, 18)

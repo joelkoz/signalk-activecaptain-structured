@@ -1,5 +1,6 @@
-// Pre-fetch: a 1° grid over a map. Selected cells are fetched in full and
-// kept up to date; the side list shows their progress.
+// Pre-fetch: a 1° grid over a map. Selected cells ("blocks") are fetched in
+// full and kept up to date. Each block is numbered in the order it was
+// selected and fills green from the bottom as its points are fetched.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
@@ -25,6 +26,19 @@ export function cellLabel(id: string): string {
   const [la, lo] = id.split('_').map(Number)
   return `${Math.abs(la)}°${la < 0 ? 'S' : 'N'} ${Math.abs(lo)}°${lo < 0 ? 'W' : 'E'}`
 }
+
+/** "01", "02", …: a block's number is its place in the selection order. */
+export function blockNumber(index: number): string {
+  return String(index + 1).padStart(2, '0')
+}
+
+/** Pixels across a 1° cell at this zoom (Web Mercator, 256 px tiles). */
+function cellPixels(zoom: number): number {
+  return (256 * 2 ** zoom) / 360
+}
+
+const BLUE = '#1f6feb'
+const GREEN = '#2e7d32'
 
 function cellBounds(id: string): [L.LatLngTuple, L.LatLngTuple] {
   const [la, lo] = id.split('_').map(Number)
@@ -110,7 +124,7 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
           return
         }
         try {
-          const s = await patchSettings((cur) => ({ ...cur, cells: [...next].sort() }))
+          const s = await patchSettings((cur) => ({ ...cur, cells: [...next] }))
           onSettings(s)
           setMessage(undefined)
           void loadCells()
@@ -202,20 +216,26 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
     if (!m || !g) return
     g.clearLayers()
     if (zoom < MIN_GRID_ZOOM) return
+    const numbers = new Map([...selected].map((id, i) => [id, blockNumber(i)]))
+    const fontPx = Math.min(64, Math.round(cellPixels(zoom) * 0.45))
     for (const id of cellsInView(m.getBounds())) {
       const c = cells.get(id)
-      const sel = selected.has(id)
+      const num = numbers.get(id)
+      const sel = num !== undefined
       const p = progress(c)
+      const listing = sel && c?.listing != null
       const rect = L.rectangle(cellBounds(id), {
-        color: sel ? '#1f6feb' : '#5b6b7b',
+        className: listing ? 'block-listing' : undefined,
+        color: sel ? BLUE : '#5b6b7b',
         weight: sel ? 2 : 0.6,
         opacity: sel ? 0.95 : 0.5,
-        fillColor: sel ? (p >= 1 ? '#2e7d32' : '#1f6feb') : c?.listedAt ? '#8a96a3' : '#000000',
-        fillOpacity: sel ? 0.12 + 0.28 * p : c?.listedAt ? 0.1 : 0.02,
+        fillColor: sel ? BLUE : c?.listedAt ? '#8a96a3' : '#000000',
+        fillOpacity: sel ? 0.3 : c?.listedAt ? 0.1 : 0.02,
         bubblingMouseEvents: false
       })
-      const lines = [`<b>${cellLabel(id)}</b>`]
-      if (c?.listedAt) lines.push(`${formatCount(c.complete)} of ${formatCount(c.indexed)} points fetched`, `Listed ${formatAge(c.listedAt)}`)
+      const lines = [sel ? `<b>Block ${num}</b> · ${cellLabel(id)}` : `<b>${cellLabel(id)}</b>`]
+      if (c?.listing != null) lines.push(`Listing… ${formatCount(c.listing)} points found so far`)
+      else if (c?.listedAt) lines.push(`${formatCount(c.complete)} of ${formatCount(c.indexed)} points fetched`, `Listed ${formatAge(c.listedAt)}`)
       else lines.push(sel ? 'Waiting to be listed' : 'Not fetched yet')
       if (c?.error) lines.push(`<span style="color:#c62828">${escapeHtml(c.error)}</span>`)
       lines.push(sel ? 'Selected for pre-fetch' : writable ? 'Click to select' : '')
@@ -234,13 +254,30 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
           if (paint && painting.current?.on) setCell(id, painting.current.target)
         })
       }
-      if (zoom >= 7 && c?.listedAt) {
+      rect.addTo(g)
+      if (!sel) continue
+      if (p > 0) {
+        // Drawn over the blue block and not interactive, so clicks and the
+        // tooltip still reach the block underneath.
+        const [[south, west], [north, east]] = cellBounds(id)
+        L.rectangle(
+          [
+            [south, west],
+            [south + (north - south) * p, east]
+          ],
+          { stroke: false, fillColor: GREEN, fillOpacity: 0.45, interactive: false }
+        ).addTo(g)
+      }
+      if (fontPx >= 10) {
         L.marker(L.latLngBounds(cellBounds(id)).getCenter(), {
           interactive: false,
-          icon: L.divIcon({ className: 'cell-label', html: `${formatCount(c.complete)}/${formatCount(c.indexed)}` })
+          icon: L.divIcon({
+            className: 'block-number',
+            iconSize: [0, 0],
+            html: `<span style="font-size:${fontPx}px">${num}</span>`
+          })
         }).addTo(g)
       }
-      rect.addTo(g)
     }
   }, [cells, selected, zoom, paint, writable, setCell])
 
@@ -275,15 +312,26 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
   const refreshCell = async (id: string) => {
     try {
       await api.refreshCell(id)
-      setMessage(`${cellLabel(id)} queued for refresh.`)
+      setMessage(`${blockName(id)} queued for refresh.`)
     } catch (e) {
       setMessage((e as Error).message)
     }
   }
 
+  const blockName = (id: string) => {
+    const i = [...selected].indexOf(id)
+    return i < 0 ? cellLabel(id) : `Block ${blockNumber(i)}`
+  }
+
+  const activityText = (st: Status): string => {
+    if (st.listing) return `Listing ${blockName(st.listing.cell)} · ${formatCount(st.listing.found)} points found so far`
+    if (st.activity.startsWith('fetching')) return 'Fetching point details'
+    return st.activity
+  }
+
   const goTo = (id: string) => map.current?.fitBounds(L.latLngBounds(cellBounds(id)).pad(0.5))
 
-  const sorted = [...selected].sort()
+  const blocks = [...selected]
   return (
     <div className="prefetch">
       <div className="map-col">
@@ -293,9 +341,9 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
               ? 'Zoom in to see the 1° grid.'
               : writable
                 ? paint
-                  ? 'Drag across cells to select or deselect them.'
-                  : 'Click a cell to select or deselect it.'
-                : 'Selected cells are outlined in blue.'}
+                  ? 'Drag across squares to select or deselect them.'
+                  : 'Click a square to select or deselect it as a block.'
+                : 'Selected blocks are numbered in red.'}
           </span>
           {writable && (
             <label className="paint-toggle">
@@ -306,31 +354,31 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
         <div ref={mapDiv} className="map" />
       </div>
       <aside>
-        <h2>Selected cells ({selected.size})</h2>
+        <h2>Selected blocks ({selected.size})</h2>
         <p className="muted small">
-          Selected cells are fetched in full and kept up to date, so their points are there offshore. Areas you look at
-          in a chart plotter are fetched too, without selecting them.
+          Selected blocks are fetched in full and kept up to date, so their points are there offshore. Each block fills
+          green as its points arrive. Areas you look at in a chart plotter are fetched too, without selecting them.
         </p>
         {message && <div className="notice small">{message}</div>}
         <ul className="cell-list">
-          {sorted.length === 0 && <li className="muted">None yet.</li>}
-          {sorted.map((id) => {
+          {blocks.length === 0 && <li className="muted">None yet.</li>}
+          {blocks.map((id, i) => {
             const c = cells.get(id)
             const p = progress(c)
             return (
               <li key={id}>
-                <button className="link" onClick={() => goTo(id)} title="Show on the map">
-                  {cellLabel(id)}
+                <button className="link" onClick={() => goTo(id)} title={`${cellLabel(id)}: show on the map`}>
+                  Block {blockNumber(i)}
                 </button>
                 <div className="bar" aria-label={`${Math.round(p * 100)}% fetched`}>
                   <div style={{ width: `${Math.round(p * 100)}%` }} />
                 </div>
                 <div className="muted small">
-                  {c?.listedAt
-                    ? `${formatCount(c.complete)} / ${formatCount(c.indexed)} · ${formatAge(c.listedAt)}`
-                    : c?.queued
-                      ? 'queued'
-                      : 'waiting'}
+                  {c?.listing != null
+                    ? `Listing… ${formatCount(c.listing)} points found so far`
+                    : c?.listedAt
+                      ? `${formatCount(c.complete)} / ${formatCount(c.indexed)} · ${formatAge(c.listedAt)}`
+                      : 'Waiting to be listed'}
                   {c?.error && <span className="error"> · {c.error}</span>}
                 </div>
                 {writable && (
@@ -352,7 +400,7 @@ export function PrefetchTab({ settings, limits, status, writable, onSettings }: 
           <div className="small">
             {status.online ? 'Online' : 'Offline, serving stored points'} · queue {formatCount(status.queue.total)} ·{' '}
             {formatCount(status.complete)} points · {formatBytes(status.storeBytes)}
-            <div className="muted">{status.activity}</div>
+            <div className="muted">{activityText(status)}</div>
           </div>
         )}
         <div className="form">

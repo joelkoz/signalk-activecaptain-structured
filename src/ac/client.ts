@@ -137,8 +137,9 @@ export class AcClient {
    * Every point in a cell. Listed at zoom 17; a cluster entry (`poiCount > 1`)
    * is split by re-listing a small box around it at a higher zoom (zoom 18+
    * caps a list at 200 entries, so a whole cell cannot be listed there).
+   * `onProgress` gets the number of points found so far after each request.
    */
-  async listCell(cell: Bbox, signal?: AbortSignal): Promise<CellList> {
+  async listCell(cell: Bbox, signal?: AbortSignal, onProgress?: (found: number) => void): Promise<CellList> {
     const found = new Map<string, ListedPoi>()
     const take = (entries: AcListEntry[]) => {
       const clusters: AcListEntry[] = []
@@ -150,6 +151,7 @@ export class AcClient {
         const p = toListed(e)
         if (p && inBox(p.lat, p.lon, cell)) found.set(p.id, p)
       }
+      onProgress?.(found.size)
       return clusters
     }
     let clusters = take(await this.listBbox(cell, LIST_ZOOM, signal))

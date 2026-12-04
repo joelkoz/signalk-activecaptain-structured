@@ -259,3 +259,23 @@ test('removals outside viewed areas send no null delta', async () => {
   assert.deepEqual(deltas, [{ path: 'resources.waypoints.ac-900001', value: null }])
   await svc.stop()
 })
+
+test('status and the engine report the cell being listed and points found so far', async () => {
+  const { svc, client } = makeService([rec.marina()], { cells: ['38_-77'] })
+  let release
+  const seen = []
+  const inner = client.listCell.bind(client)
+  client.listCell = async (b, signal, onProgress) => {
+    onProgress(1)
+    seen.push(svc.status().listing)
+    await new Promise((r) => (release = r))
+    return inner(b, signal, onProgress)
+  }
+  svc.start()
+  await until(() => seen.length === 1)
+  assert.deepEqual(seen[0], { cell: '38_-77', found: 1 })
+  assert.equal(svc.status().queue.total, 0, 'the running list is not in the queue')
+  release()
+  await until(() => svc.status().listing === null && svc.status().complete === 1)
+  await svc.stop()
+})

@@ -331,6 +331,7 @@ export class Service {
       online: e.online,
       offlineSince: e.offlineSince ? new Date(e.offlineSince).toISOString() : null,
       activity: e.activity,
+      listing: e.listing,
       queue: { p0: e.queue[0], p1: e.queue[1], p2: e.queue[2], p3: e.queue[3], total: e.queue.reduce((a, b) => a + b, 0) },
       ratePerSecond: this.limiter.getRate(),
       backoffMs: this.limiter.getBackoff(),

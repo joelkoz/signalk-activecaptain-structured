@@ -45,6 +45,8 @@ export interface EngineStatus {
   offlineSince: number | null
   queue: [number, number, number, number]
   activity: string
+  /** The cell being listed now, and the points found in it so far. */
+  listing: { cell: string; found: number } | null
   viewedCells: string[]
   lastError: string | null
 }
@@ -55,6 +57,7 @@ export class Engine {
   private online = true
   private offlineSince: number | null = null
   private activity = 'idle'
+  private listing: { cell: string; found: number } | null = null
   private lastError: string | null = null
   private viewedCells: string[] = []
   private viewedKey = ''
@@ -103,6 +106,7 @@ export class Engine {
       offlineSince: this.offlineSince,
       queue: this.queue.depthByPriority(),
       activity: this.activity,
+      listing: this.listing && { ...this.listing },
       viewedCells: [...this.viewedCells],
       lastError: this.lastError
     }
@@ -340,7 +344,16 @@ export class Engine {
 
   private async execList(item: Extract<WorkItem, { kind: 'list' }>): Promise<void> {
     this.activity = `listing cell ${item.cell}`
-    const list = await this.d.client.listCell(cellBbox(item.cell), this.abort.signal)
+    const listing = { cell: item.cell, found: 0 }
+    this.listing = listing
+    let list
+    try {
+      list = await this.d.client.listCell(cellBbox(item.cell), this.abort.signal, (found) => {
+        listing.found = found
+      })
+    } finally {
+      this.listing = null
+    }
     const typed = list.points.filter((p): p is typeof p & { poiType: PoiType } => isPoiType(p.poiType))
     const inUnresolved = (lat: number, lon: number) =>
       list.unresolved.some((b) => lat >= b.south && lat <= b.north && lon >= b.west && lon <= b.east)
