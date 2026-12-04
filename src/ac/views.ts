@@ -33,16 +33,30 @@ function inv(cond: string, body: string): string {
   return `{{^${cond}}}${body}{{/${cond}}}`
 }
 
-/** `body` once when any of `conds` holds (Mustache has no "or"). */
+/**
+ * Bare references merge into one comma list, a section shown when any of them
+ * has a value (§1.7 "any of several"). Comparisons cannot join a list and
+ * stay separate.
+ */
+function merge(conds: readonly string[]): string[] {
+  const bare = [...new Set(conds.filter((c) => !c.includes('|')))]
+  const cmp = conds.filter((c) => c.includes('|'))
+  return bare.length ? [bare.join(','), ...cmp] : cmp
+}
+
+/** `body` once when any of `conds` holds. */
 function anyOf(conds: readonly string[], body: string): string {
-  if (!conds.length) return ''
-  const [first, ...rest] = conds
-  return sec(first, body) + (rest.length ? inv(first, anyOf(rest, body)) : '')
+  const chain = (cs: readonly string[]): string => {
+    if (!cs.length) return ''
+    const [first, ...rest] = cs
+    return sec(first, body) + (rest.length ? inv(first, chain(rest)) : '')
+  }
+  return chain(merge(conds))
 }
 
 /** `body` when none of `conds` holds. */
 function noneOf(conds: readonly string[], body: string): string {
-  return conds.reduceRight((acc, c) => inv(c, acc), body)
+  return merge(conds).reduceRight((acc, c) => inv(c, acc), body)
 }
 
 interface Part {

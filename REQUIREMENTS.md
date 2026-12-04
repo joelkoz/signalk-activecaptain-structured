@@ -211,11 +211,17 @@ schema does.
   before a table row), so the line a newline ends always holds text. A
   block's leading `"\n\n"` sits inside the section of whichever of its
   parts shows first, next to that part's text. A test checks that no line
-  but the first is section tags only. Rows built from several parts (marks,
+  but the first is section tags and whitespace only. Rows built from several parts (marks,
   address, price) leave out GFM's optional closing pipe.
-- Size: with the default fields the views add about 44 KB to the templates
-  list (4.5 KB gzipped); with every field, 93 KB (11.5 KB gzipped). The "has
-  any value" guards (Mustache has no "or") are most of it.
+- **"Has any value" guards** (the table header, a multi-field row, a
+  separator between joined parts) use §1.7's "any of several" section,
+  `{{#a,b,c}}…{{/a,b,c}}`: bare references only, in section tags only.
+  Comparisons (`|eq:`) cannot join a list and nest as sections instead. No
+  view nests sections more than 4 deep with every field on; renderers may
+  cap nesting (the reference renderer at 64), and a test holds every view to
+  8 or less.
+- Size: with the default fields the views add about 31 KB to the templates
+  list (3.5 KB gzipped); with every field, 63 KB (6 KB gzipped).
 
 ## 5. The engine
 
@@ -589,7 +595,11 @@ will not show these points.
   alone does not; a missing first part keeps its block's blank line; summary
   views join only the parts shown; a CR inside a text value stays on its
   row. Every declared field is named in the detail view; every tag uses a
-  known specifier; no source line but the first is section tags only.
+  known specifier; a section takes only a bare field or a comparison, never
+  a format, and no tag prints a boolean or a comparison (§1.7 prints those as
+  `Yes`/`No`); comma lists appear only in section tags and hold only bare
+  references; no view nests sections more than 8 deep; no source line but
+  the first is section tags and whitespace only.
 - Query: position/distance, bbox (incl. antimeridian), `limit` ordering, probe
   answer, rejection without geo, served-type filter, never `indexed`.
   The same query cases run against **both store backends**: `rtree`, and
