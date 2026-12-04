@@ -2,8 +2,9 @@
 // Template views (RFC #3407 §1.7): what they name, and what they render.
 //
 // Views render through signalk-template-views, the reference renderer for
-// §1.7. Its default formatter prints a quantity bare; the host formatter here
-// adds the base unit, as a host showing metres would.
+// §1.7, the way a host calls it (renderView). Its default formatter prints a
+// quantity bare; the host formatter here adds the base unit, as a host
+// showing metres would.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const Mustache = require('mustache')
@@ -15,12 +16,21 @@ const { POI_TYPES } = require('../plugin/ac/types')
 const { detailLayoutKeys, summaryLayoutKeys } = require('../plugin/ac/views')
 const rec = require('./fixtures/records')
 
+/** Base unit of each `x-sk-category` the templates use. */
+const BASE_UNIT = { depth: 'm', length: 'm' }
+
 const FORMATTERS = {
-  number: (v, req) => (req.category ? (req.symbol ? `${v} m` : String(v)) : null)
+  // null: a category or unit this host cannot show, so the renderer falls back
+  number: (v, req) => {
+    const unit = BASE_UNIT[req.category]
+    if (!unit || (req.unit !== undefined && req.unit !== unit)) return null
+    return req.symbol ? `${v} ${unit}` : String(v)
+  }
 }
 
-function render(text, tpl, wp) {
-  const r = tv.renderText(text, tpl, wp, { formatters: FORMATTERS })
+/** A template's view (`detail` or `summary`) rendered for a waypoint. */
+function render(name, tpl, wp) {
+  const r = tv.renderView(tpl, wp, name, { formatters: FORMATTERS })
   assert.ok(r.ok, `render failed: ${r.reason} ${r.error ?? ''}`)
   return r.markdown
 }
@@ -65,7 +75,7 @@ test('every summary field has a summary-view part', () => {
 
 for (const t of POI_TYPES) {
   for (const [mode, fields] of Object.entries(MODES)) {
-    test(`${t} views (${mode} fields) name only declared fields and use plain Mustache`, () => {
+    test(`${t} views (${mode} fields) name only declared fields, use plain Mustache and pass the reference validator`, () => {
       const tpl = m.buildTemplate(t, fields(t))
       const { errors, warnings } = tv.validateViews(tpl)
       assert.deepEqual(errors, [], `${t}: validation errors`)
@@ -84,6 +94,8 @@ for (const t of POI_TYPES) {
           }
           const [field, spec = ''] = n.split('|')
           if (type === '#' || type === '^') assert.match(spec, /^(|eq:.+)$/, `${t} ${name}: no format in section ${n}`)
+          // Plugin policy, stricter than §1.7: a bare Yes/No says nothing, so
+          // mark rows use ✓/✗ and comparisons only ever gate a section.
           if (type === 'name' || type === '&') {
             assert.ok(!spec.startsWith('eq:'), `${t} ${name}: ${n} prints a comparison`)
             assert.notEqual(tpl.schema.properties[field]?.type, 'boolean', `${t} ${name}: ${n} prints a boolean`)
@@ -134,7 +146,7 @@ test('a template with no fields switched on has no views', () => {
 function marinaView(over) {
   const tpl = m.buildTemplate('Marina', allFields('Marina'))
   const n = m.normalize(rec.marina(over))
-  return { tpl, out: render(tpl.views.detail.text, tpl, m.projectWaypoint(n, allFields('Marina'))) }
+  return { tpl, out: render('detail', tpl, m.projectWaypoint(n, allFields('Marina'))) }
 }
 
 test('the marina detail view renders a rating line, one table, notes and a footer', () => {
@@ -172,7 +184,7 @@ test('a business with pricing but no price still shows it', () => {
     ...rec.simple(900020, 'Business', 10, 20),
     dockage: { id: 900020, currency: 'EUR', pricingOption: 'PerMeter', distanceUnit: 'Meter' }
   })
-  const out = render(tpl.views.detail.text, tpl, m.projectWaypoint(n, fields))
+  const out = render('detail', tpl, m.projectWaypoint(n, fields))
   assert.ok(out.includes('\n| Transient dockage | EUR per metre'), out)
 })
 
@@ -183,7 +195,7 @@ test('a price date alone shows no price row', () => {
     ...rec.simple(900021, 'Marina', 10, 20),
     dockage: { id: 900021, priceDate: '2025-02-01T00:00:00', distanceUnit: 'Meter' }
   })
-  const out = render(tpl.views.detail.text, tpl, m.projectWaypoint(n, fields))
+  const out = render('detail', tpl, m.projectWaypoint(n, fields))
   assert.ok(!out.includes('|') && !out.includes('as of'), out)
 })
 
@@ -192,14 +204,14 @@ test('a missing first part keeps the blank line before its block', () => {
   const tpl = m.buildTemplate('Marina', fields)
   const wp = m.projectWaypoint(m.normalize(rec.marina()), fields)
   delete wp.feature.properties.acUrl
-  const out = render(tpl.views.detail.text, tpl, wp)
+  const out = render('detail', tpl, wp)
   assert.match(out, /\n\nupdated [^\n]+$/, 'footer is its own paragraph')
 })
 
 test('a point with nothing for the table renders no table and no blank lines', () => {
   const tpl = m.buildTemplate('Marina', allFields('Marina'))
   const n = m.normalize(rec.simple(900010, 'Marina', 10, 20))
-  const out = render(tpl.views.detail.text, tpl, m.projectWaypoint(n, allFields('Marina')))
+  const out = render('detail', tpl, m.projectWaypoint(n, allFields('Marina')))
   assert.ok(!out.includes('|'), out)
   assert.deepEqual(out.trim().split('\n\n').length, 2, 'rating line and footer')
   assert.match(out.trim(), /^★ 3 · 1 review\n\n\[ActiveCaptain page\]/)
@@ -208,16 +220,16 @@ test('a point with nothing for the table renders no table and no blank lines', (
 test('summary views join only the parts shown', () => {
   const bridgeTpl = m.buildTemplate('Bridge', m.enabledFieldKeys('Bridge', undefined))
   const b = m.projectWaypoint(m.normalize(rec.bridge()), m.enabledFieldKeys('Bridge', undefined))
-  assert.equal(render(bridgeTpl.views.summary.text, bridgeTpl, b), 'Clearance 4.267 m · Opening · VHF 13')
+  assert.equal(render('summary', bridgeTpl, b), 'Clearance 4.267 m · Opening · VHF 13')
 
   const marinaTpl = m.buildTemplate('Marina', m.enabledFieldKeys('Marina', undefined))
   const noRating = rec.marina({ reviewSummary: { averageRating: 0, numberOfReviews: 0 } })
   const wp = m.projectWaypoint(m.normalize(noRating), m.enabledFieldKeys('Marina', undefined))
-  assert.equal(render(marinaTpl.views.summary.text, marinaTpl, wp), 'Diesel · LOA 30.48 m · Approach 3.048 m · VHF 09,16')
+  assert.equal(render('summary', marinaTpl, wp), 'Diesel · LOA 30.48 m · Approach 3.048 m · VHF 09,16')
 
   const lockTpl = m.buildTemplate('Lock', m.enabledFieldKeys('Lock', undefined))
   const l = m.projectWaypoint(m.normalize(rec.lock({ contact: { id: 1, phone: '+1 555 0199' } })), m.enabledFieldKeys('Lock', undefined))
-  assert.equal(render(lockTpl.views.summary.text, lockTpl, l), '+1 555 0199')
+  assert.equal(render('summary', lockTpl, l), '+1 555 0199')
 })
 
 test('a CR inside an address renders on one table row', () => {

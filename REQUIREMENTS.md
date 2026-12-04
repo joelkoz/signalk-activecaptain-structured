@@ -589,9 +589,9 @@ will not show these points.
   type and both the default and the full field set, views name only
   declared fields, use only plain Mustache tags and pass the reference
   validator (`signalk-template-views`) with no errors or warnings; rendered
-  through that package, the Marina fixture gives a rating line, one well-formed table
-  (Yes/No/Nearby marks, joined address, spelled-out pricing, no empty rows),
-  notes and a footer, with no stray blank lines; a point with nothing for
+  through that package, the Marina fixture gives a rating line, one
+  well-formed table (Yes/No/Nearby marks, joined address, spelled-out
+  pricing, no empty rows), notes and a footer, with no stray blank lines; a point with nothing for
   the table renders no table; pricing without a price shows, a price date
   alone does not; a missing first part keeps its block's blank line; summary
   views join only the parts shown; a CR inside a text value stays on its
