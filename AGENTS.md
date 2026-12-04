@@ -51,6 +51,8 @@ src/
     fields.ts     The curatable field table (must match
                   docs/field-catalogue.md; a test checks it).
     mapping.ts    Raw record → normalised values → waypoint / template.
+    views.ts      Template views (detail, summary): Mustache → Markdown,
+                  generated from the declared fields.
     types.ts      ActiveCaptain shapes, POI types.
   store/
     store.ts      node:sqlite store; rtree/index backends; one query layer.
@@ -108,6 +110,11 @@ runs it. Run it sparingly.
 - **Provider methods never wait on the network.** The one exception is
   `getResource`'s bounded (10 s) P0 fetch. Nothing in the request path throws
   past the provider boundary.
+- **Views follow the declared fields.** `src/ac/views.ts` generates each
+  template's views from the fields its schema declares; a view never names
+  an undeclared field. A new field needs a place in the detail layout (a
+  test checks every field is placed once). Start every newline in generated
+  view text at the beginning of its content (see REQUIREMENTS §4.4).
 - **Store the raw record; curate at serve time.** Field curation is a
   projection over the complete raw record. Changing it never refetches.
 - **Both store backends stay equivalent.** Every query case is tested against

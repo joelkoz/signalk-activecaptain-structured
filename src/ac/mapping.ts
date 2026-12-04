@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 
 import { FIELDS, type FieldDef } from './fields'
+import { buildViews, type TemplateViews } from './views'
 import { POI_TYPES, isPoiType, type AcDetail, type AcNote, type AcSection, type PoiType } from './types'
 
 export const TEMPLATE_NAMESPACE = 'actcapt'
@@ -156,7 +157,8 @@ function readField(def: FieldDef, section: AcSection, acId: string): FieldValue 
         : undefined
     case 'text': {
       if (typeof raw !== 'string') return undefined
-      const v = raw.trim()
+      // A bare CR is a line break in Markdown too (seen in addresses).
+      const v = raw.replace(/\r\n?/g, '\n').trim()
       if (!v) return undefined
       if (def.key.endsWith('Currency') && v.toUpperCase() === 'UNK') return undefined
       return v
@@ -348,6 +350,8 @@ export interface TemplateResource {
   icons: string[]
   schema: { type: 'object'; properties: Record<string, unknown> }
   summary?: string[]
+  /** Rendered displays (RFC §1.7), generated from the declared fields. */
+  views?: TemplateViews
   includeDescription: true
   userCreatable: false
   $source: string
@@ -373,6 +377,8 @@ export function buildTemplate(t: PoiType, enabled: ReadonlySet<string>): Templat
   }
   const summary = (SUMMARY[t] ?? []).filter((k) => k in properties)
   if (summary.length) tpl.summary = summary
+  const views = buildViews(new Set(Object.keys(properties)), summary)
+  if (views) tpl.views = views
   return tpl
 }
 

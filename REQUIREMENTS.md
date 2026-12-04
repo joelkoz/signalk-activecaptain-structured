@@ -145,6 +145,8 @@ Rules:
   community-edited.
 - Prices → `number` plus the currency (`dockCurrency`, ISO code; `UNK` →
   absent), pricing option and price date fields.
+- Text fields: a bare CR or CRLF is stored as `\n` (a bare CR is a line
+  break in Markdown and would split a view's table row).
 - Section notes → one text field per section (`fuelNotes`, …), entries joined
   with blank lines, `field: value` prefixes dropped where the field is the
   generic `PoiNotes`.
@@ -162,6 +164,48 @@ set at serve time. Changing it never refetches anything. A changed template is
 picked up by FSK on its next template load; saved FSK show rules on a field
 that is switched off stop matching, so the web app warns before switching a
 field off.
+
+### 4.4 Views
+
+Every template carries `views` (SignalK/signalk-server#3407 §1.7): Mustache
+text a client renders as GitHub-Flavored Markdown. They are generated in
+`src/ac/views.ts` from the fields the template declares, so a view never
+names a field curation switched off, and they follow curation like the
+schema does.
+
+- **`detail`** (every type), in order, each block shown only when it has
+  something to show:
+  1. a rating line: `★ 4.3 · 12 reviews`;
+  2. one two-column table: a row per value (depths, lengths, counts, VHF,
+     phone, current), links for email (`mailto:`) and website, the address
+     joined with commas, prices with currency, pricing (`PerFoot` → "per
+     foot", `PerMeter` → "per metre", `FlatRate` → "flat rate", any other
+     code in brackets) and date, and **mark rows** that gather `Yes`/`No`/
+     `Nearby` and flag fields: `✓ Diesel ✗ Gasoline ✓ Propane (nearby)`.
+     Mark rows: Fuel, Shore power, Docks, Dockage, Moorings, Amenities,
+     Retail, Services, Business. The table and each row appear only when
+     one of their fields has a value;
+  3. section notes as paragraphs (`**Fuel:** …`), inserted unescaped
+     (`{{{…}}}`) so their paragraphs survive, like the root description;
+  4. a footer: `[ActiveCaptain page](…) · updated <date>`.
+
+  The view does not use `@description`, so the client shows the root
+  description as it normally does. Every curatable field has exactly one
+  place in the layout (a test checks it).
+- **`summary`** for the types with a `summary` field list (Marina,
+  Anchorage, Business, Bridge, Lock): the same fields with short labels,
+  joined by ` · `, e.g. `★ 4.3 · Diesel · LOA 30 m · Approach 3 m · VHF 16`
+  or `Clearance 4.3 m · Opening · VHF 13`. Hazard, Inlet, Boat ramp, Ferry
+  and Dam have no summary list and so no summary view; clients fall back as
+  the RFC says.
+- **Line breaks.** Mustache drops the whitespace, newline included, of a
+  line that holds only section tags. The generator therefore starts every
+  piece of content with its newline (`"\n\n"` before a block, `"\n"`
+  before a table row), so the line a newline ends always holds text.
+  Rows built from several fields leave out GFM's optional closing pipe.
+- Size: with the default fields the views add about 43 KB to the templates
+  list (4 KB gzipped); the "has any value" guards (Mustache has no "or")
+  are most of it.
 
 ## 5. The engine
 
@@ -525,6 +569,14 @@ will not show these points.
 - Templates: each conforms to SignalK/signalk-server#3407 (required members, no reserved names, no
   `additionalProperties: false`, `x-sk-category` only on numbers); curation
   changes schema and bag together.
+- Views: the detail layout places every curatable field once; for every
+  type and both the default and the full field set, views name only
+  declared fields and use only plain Mustache tags; rendered with a §1.7
+  resolver, the Marina fixture gives a rating line, one well-formed table
+  (Yes/No/Nearby marks, joined address, spelled-out pricing, no empty rows),
+  notes and a footer, with no stray blank lines; a point with nothing for
+  the table renders no table; summary views join only the parts shown; a
+  CR inside a text value stays on its row.
 - Query: position/distance, bbox (incl. antimeridian), `limit` ordering, probe
   answer, rejection without geo, served-type filter, never `indexed`.
   The same query cases run against **both store backends**: `rtree`, and
