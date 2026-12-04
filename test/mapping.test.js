@@ -92,12 +92,23 @@ test('projectWaypoint carries only switched-on fields, plus skIcon and readOnly'
   assert.equal(wp.timestamp, '2025-07-01T00:00:00.000Z')
 })
 
-test('ids: ac- prefix in, plain id out; foreign ids rejected', () => {
-  assert.equal(m.waypointId('123'), 'ac-123')
-  assert.equal(m.acIdFromWaypointId('ac-123'), '123')
-  assert.equal(m.acIdFromWaypointId('ac-'), undefined)
-  assert.equal(m.acIdFromWaypointId('1e8f0c3a-1111-4222-8333-444455556666'), undefined)
-  assert.equal(m.acIdFromWaypointId('ac-12;drop'), undefined)
+test('ids: a stable UUID v4-shaped id per ActiveCaptain id', () => {
+  const a = m.waypointId('123')
+  assert.match(a, m.UUID_RE)
+  // The exact pattern Signal K's href schemas use.
+  assert.match(a, /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-4[0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$/)
+  assert.equal(m.waypointId(123), a, 'number and string ids agree')
+  // Pinned: changing the derivation would orphan every saved reference.
+  assert.equal(a, '6f96363d-267f-48b6-8c5e-c0284b61f9b1')
+  assert.notEqual(m.waypointId('124'), a)
+  const many = new Set()
+  for (let i = 0; i < 5000; i++) {
+    const u = m.waypointId(i)
+    assert.match(u, m.UUID_RE)
+    many.add(u)
+  }
+  assert.equal(many.size, 5000)
+  assert.ok(!m.UUID_RE.test('ac-123'))
 })
 
 test('enabledFieldKeys: defaults when unset; saved keys filtered to the type', () => {

@@ -91,6 +91,10 @@ runs it. Run it sparingly.
 
 - **Complete or absent.** A point is served only after its full detail record
   is stored. Never serve an `indexed` row.
+- **Waypoint ids are fixed UUIDs.** `waypointId()` hashes the ActiveCaptain
+  id into a UUID v4-shaped id (Signal K `href`s accept nothing else). Never
+  change its namespace or derivation: saved notes, routes and destinations
+  would lose their waypoints. A test pins one value.
 - **One network module.** Only `src/ac/client.ts` talks to ActiveCaptain. It
   sends an honest `User-Agent`, obeys the token bucket, and backs off on 429
   and 5xx.

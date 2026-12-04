@@ -1,7 +1,7 @@
 // The three read-only resource providers: waypoints, templates and the
 // plotterExtensions manifest.
 
-import { acIdFromWaypointId, poiTypeFromTemplateKey, buildTemplate } from '../ac/mapping'
+import { UUID_RE, poiTypeFromTemplateKey, buildTemplate } from '../ac/mapping'
 import { QueryError, type Service } from '../service'
 
 export interface ProviderMethods {
@@ -34,10 +34,13 @@ export function waypointsProvider(
       }
     },
     async getResource(id) {
-      const acId = acIdFromWaypointId(id)
-      if (!acId) throw new Error(`${id} is not an ActiveCaptain waypoint id`)
+      if (!UUID_RE.test(id)) throw new Error(`${id} is not an ActiveCaptain waypoint id`)
       const svc = getService()
       if (!svc) throw new Error(`Waypoint ${id} not found`)
+      // Ids are hashes, so only a point the store has listed can be found;
+      // any other UUID (another provider's waypoint) is turned away here.
+      const acId = svc.store.acIdForUuid(id)
+      if (!acId) throw new Error(`Waypoint ${id} not found`)
       let wp
       try {
         wp = svc.waypoint(acId)

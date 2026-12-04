@@ -365,3 +365,43 @@ test('nearestCells is fast for a small view and exact at high latitude', () => {
   const near = geo.nearestCells(world, { latitude: 70.2, longitude: 0.5 }, 6)
   assert.ok(near.includes('70_-2') && near.includes('70_2'), near.join(' '))
 })
+
+test('every row carries its waypoint id, and the id finds the point', () => {
+  const { waypointId } = require('../plugin/ac/mapping')
+  const s = new Store({ path: ':memory:' })
+  s.indexCell('38_-77', [{ id: '501', name: 'A', rating: 0, reviewCount: 0, lat: 38.5, lon: -76.5, poiType: 'Marina' }], 1)
+  const raw = rec.simple(502, 'Hazard', 38.6, -76.6)
+  s.saveComplete(normalize(raw), raw, 1)
+  assert.equal(s.acIdForUuid(waypointId('501')), '501', 'indexed rows too (P0 fetch)')
+  assert.equal(s.acIdForUuid(waypointId('502')), '502')
+  assert.equal(s.acIdForUuid(waypointId('502').toUpperCase()), '502', 'ids match without case')
+  assert.equal(s.acIdForUuid(waypointId('503')), undefined)
+  s.close()
+})
+
+test('a schema 1 store (no uuid column) is migrated on open', () => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const { DatabaseSync } = require('node:sqlite')
+  const { waypointId } = require('../plugin/ac/mapping')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-'))
+  const file = path.join(dir, 'db.sqlite')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE poi (
+    rid INTEGER PRIMARY KEY, ac_id TEXT NOT NULL UNIQUE, poi_type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+    lat REAL NOT NULL, lon REAL NOT NULL, cell TEXT NOT NULL, list_sig TEXT, state TEXT NOT NULL DEFAULT 'indexed',
+    stale INTEGER NOT NULL DEFAULT 0, raw BLOB, ac_modified TEXT, fetched_at INTEGER, last_served_at INTEGER)`)
+  old.exec(`INSERT INTO poi (ac_id, poi_type, lat, lon, cell) VALUES ('77', 'Marina', 10, 20, '10_20'), ('78', 'Bridge', 10, 20, '10_20')`)
+  old.close()
+  const s = new Store({ path: file })
+  assert.equal(s.acIdForUuid(waypointId('77')), '77')
+  assert.equal(s.acIdForUuid(waypointId('78')), '78')
+  assert.equal(s.getMeta('schema'), '2')
+  s.close()
+  // Opening again is a no-op.
+  const again = new Store({ path: file })
+  assert.equal(again.acIdForUuid(waypointId('77')), '77')
+  again.close()
+  fs.rmSync(dir, { recursive: true, force: true })
+})

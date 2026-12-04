@@ -10,13 +10,13 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { statSync } from 'node:fs'
 
 import type { AcDetail, Bbox, PoiType } from '../ac/types'
-import type { NormalizedPoi } from '../ac/mapping'
+import { waypointId, type NormalizedPoi } from '../ac/mapping'
 import type { ListedPoi } from '../ac/client'
 import { bboxAround, bboxCentre, cellId, haversine, splitAntimeridian, type Position } from './geo'
 
 export type Backend = 'rtree' | 'index'
 
-const SCHEMA_VERSION = '1'
+const SCHEMA_VERSION = '2'
 /** Degrees added around an R*Tree prefilter box (float32 rounding). */
 const EPS = 1e-4
 
@@ -107,6 +107,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS poi (
         rid INTEGER PRIMARY KEY,
         ac_id TEXT NOT NULL UNIQUE,
+        uuid TEXT,
         poi_type TEXT NOT NULL,
         name TEXT NOT NULL DEFAULT '',
         lat REAL NOT NULL,
@@ -130,12 +131,27 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
     `)
+    this.migrateUuid()
     this.backend = this.chooseBackend(opts.forceBackend)
     const previous = this.getMeta('backend')
     if (this.backend === 'rtree' && previous !== 'rtree') this.rebuildRtree()
     this.setMeta('backend', this.backend)
     this.setMeta('schema', SCHEMA_VERSION)
     opts.log?.(`store backend: ${this.backend}`)
+  }
+
+  /** Schema 1 stores had no `uuid` column: add it and fill it in. */
+  private migrateUuid(): void {
+    const cols = this.db.prepare('PRAGMA table_info(poi)').all() as { name: string }[]
+    if (!cols.some((c) => c.name === 'uuid')) this.db.exec('ALTER TABLE poi ADD COLUMN uuid TEXT')
+    const missing = this.db.prepare('SELECT ac_id FROM poi WHERE uuid IS NULL').all() as { ac_id: string }[]
+    if (missing.length) {
+      this.tx(() => {
+        const set = this.db.prepare('UPDATE poi SET uuid = ? WHERE ac_id = ?')
+        for (const r of missing) set.run(waypointId(r.ac_id), r.ac_id)
+      })
+    }
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS poi_uuid ON poi(uuid)')
   }
 
   private chooseBackend(force?: Backend): Backend {
@@ -248,9 +264,9 @@ export class Store {
         const cur = existing.get(p.id) ?? (byId.get(p.id) as Row | undefined)
         if (!cur) {
           this.stmt(
-            `INSERT INTO poi (ac_id, poi_type, name, lat, lon, cell, list_sig, state)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed')`
-          ).run(p.id, p.poiType, p.name, p.lat, p.lon, id, sig)
+            `INSERT INTO poi (ac_id, uuid, poi_type, name, lat, lon, cell, list_sig, state)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'indexed')`
+          ).run(p.id, waypointId(p.id), p.poiType, p.name, p.lat, p.lon, id, sig)
           result.needDetail.push(p.id)
           continue
         }
@@ -305,13 +321,13 @@ export class Store {
     const modified = typeof n.values.lastModified === 'string' ? n.values.lastModified : null
     this.tx(() => {
       this.stmt(
-        `INSERT INTO poi (ac_id, poi_type, name, lat, lon, cell, state, stale, raw, ac_modified, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
+        `INSERT INTO poi (ac_id, uuid, poi_type, name, lat, lon, cell, state, stale, raw, ac_modified, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'complete', 0, ?, ?, ?)
          ON CONFLICT(ac_id) DO UPDATE SET
            poi_type = excluded.poi_type, name = excluded.name, lat = excluded.lat, lon = excluded.lon,
            cell = excluded.cell, state = 'complete', stale = 0, raw = excluded.raw,
            ac_modified = excluded.ac_modified, fetched_at = excluded.fetched_at`
-      ).run(n.id, n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
+      ).run(n.id, waypointId(n.id), n.poiType, n.name, n.lat, n.lon, cell, blob, modified, fetchedAt)
       if (this.backend === 'rtree') {
         const r = this.stmt('SELECT rid FROM poi WHERE ac_id = ?').get(n.id) as { rid: number }
         this.stmt(
@@ -338,6 +354,12 @@ export class Store {
       this.deletePoiTx(acId)
       return r.state === 'complete' ? { acId, lat: r.lat, lon: r.lon } : undefined
     })
+  }
+
+  /** The ActiveCaptain id behind a waypoint id, for any stored point. */
+  acIdForUuid(uuid: string): string | undefined {
+    const r = this.stmt('SELECT ac_id FROM poi WHERE uuid = ?').get(uuid.toLowerCase()) as { ac_id: string } | undefined
+    return r?.ac_id
   }
 
   getState(acId: string): { state: string; poiType: PoiType; cell: string; stale: number } | undefined {

@@ -184,7 +184,7 @@ rtree(…)` inside a try/catch.
 
 | Table | Contents |
 |---|---|
-| `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
+| `poi` | `rid` integer PK (the R*Tree id), `ac_id` unique, `uuid` unique (the waypoint id, §6.1; added by schema 2, which fills it in for existing rows on open), `poi_type`, `name`, `lat`, `lon`, `cell`, `list_sig` (name + rating + review count as last listed), `state` (`indexed` = seen in a list, no detail yet; `complete`), `raw` (gzipped detail JSON, null until complete), `ac_modified`, `fetched_at`, `last_served_at` (updated at most hourly), `stale` (list signature changed: refresh) |
 | `poi_rtree` | R*Tree over complete points (lon/lat), for position and bbox queries (`rtree` backend only) |
 | `cell` | `cell_id` (`"<lat>_<lon>"`, 1° grid, south-west corner, one canonical form), `listed_at`, `last_error`. Counts are computed from `poi`; the selection lives in settings |
 | `meta` | schema version, store backend |
@@ -200,7 +200,7 @@ One queue, one worker, ordered by priority then distance:
 
 | Priority | Work | Source |
 |---|---|---|
-| P0 | detail for one id | `getResource` for an `ac-` id not yet complete (a route or destination waypoint) |
+| P0 | detail for one id | `getResource` for a stored point's id that is not yet complete (a route or destination waypoint) |
 | P1 | list a cell, then details nearest-first | a viewed area (FSK area query) |
 | P2 | list a cell, then details | selected pre-fetch cells, cell by cell |
 | P3 | refresh | change-detected and over-age points (§5.6) |
@@ -224,7 +224,7 @@ One queue, one worker, ordered by priority then distance:
 When a detail completes (or a refresh changes a served point), the plugin
 emits the projected waypoint as a v2 delta, the same shape the server's
 resources API emits:
-`app.handleMessage(pluginId, {updates:[{values:[{path:'resources.waypoints.ac-<id>', value}]}]}, SKVersion.v2)`.
+`app.handleMessage(pluginId, {updates:[{values:[{path:'resources.waypoints.<uuid>', value}]}]}, SKVersion.v2)`.
 Deltas are coalesced (up to 1 s or 50 values per message). A deleted POI emits
 `value: null`. Freeboard-SK (since SignalK/freeboard-sk#1442) merges these one
 id at a time, so points pop in without a refetch (verified end to end).
@@ -288,7 +288,7 @@ points at about 1–2 KB gzipped each, so a cap of 500 MB is generous.)
 ### 6.1 Waypoint shape
 
 ```jsonc
-"ac-11858": {
+"14ec2161-63d6-4e32-8633-bc95054c80fc": {   // waypointId(11858), see below
   "name": "Example Harbour Marina",
   "description": "ActiveCaptain PoiNotes text",
   "type": "actcapt:marina",
@@ -309,9 +309,19 @@ points at about 1–2 KB gzipped each, so a cap of 500 MB is generous.)
 }
 ```
 
-Ids are `ac-<activecaptain id>`. Reads accept any safe id (only writes require
-a UUID), and the prefix lets `getResource` turn foreign ids away immediately
-(the bug fixed by KvotheBloodless/signalk-activecaptain-resources#13).
+Ids are **UUIDs derived from the ActiveCaptain id**: the first 16 bytes of
+`sha256("signalk-activecaptain-structured:poi:" + id)`, with the version
+nibble set to 4 and the variant bits to `10`. They must be v4-shaped because
+Signal K's `href` schemas (notes `?href=`, a note's `href`, the Course API
+destination, route points) accept only UUID v4 ids; an `ac-<id>` id made every
+note lookup and course destination on these points fail with 400. A real v5
+UUID would not match. The derivation is fixed (a test pins one value): the same
+point gets the same id on every server, after every restart and reinstall, so
+saved references keep working. Never change the namespace string.
+
+The store keeps the id in `poi.uuid` (unique index), so `getResource` maps it
+back to the ActiveCaptain id. The ActiveCaptain id itself is in `acUrl` when
+that field is switched on.
 
 ### 6.2 `listResources(query)`
 
@@ -329,7 +339,10 @@ waiting on the network.
 
 ### 6.3 `getResource(id)`
 
-- Not `ac-…` → reject at once ("not an ActiveCaptain id").
+- Not a UUID → reject at once ("not an ActiveCaptain waypoint id").
+- A UUID the store does not hold (another provider's waypoint, or a point
+  never listed) → not found, without logging: ids are hashes, so an unlisted
+  point cannot be fetched by id.
 - Complete → the projected waypoint.
 - Not complete and online → P0 fetch, awaited up to 10 s, then served;
   otherwise not found. Offline → not found.
@@ -521,7 +534,7 @@ list and one detail call) that CI does not run.
    return.
 6. Curate Marina fields: template and waypoints change; FSK details form shows
    the new set; the switch-off warning appears.
-7. A route linking an `ac-` waypoint far away: `getResource` P0 fetch, route
+7. A route linking an ActiveCaptain waypoint far away: `getResource` P0 fetch, route
    draws.
 8. Old plugin enabled alongside: banners show.
 9. Read-only user: status visible, switches disabled, writes 403.

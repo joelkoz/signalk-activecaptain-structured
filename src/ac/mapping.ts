@@ -3,6 +3,8 @@
 // The store keeps the raw record; everything here is a pure function so
 // curation (which fields a template carries) is a serve-time projection.
 
+import { createHash } from 'node:crypto'
+
 import { FIELDS, type FieldDef } from './fields'
 import { POI_TYPES, isPoiType, type AcDetail, type AcNote, type AcSection, type PoiType } from './types'
 
@@ -48,14 +50,24 @@ export function templateId(t: PoiType): string {
   return `${TEMPLATE_NAMESPACE}:${typeSlug(t)}`
 }
 
-export function waypointId(acId: string | number): string {
-  return `ac-${acId}`
-}
+/** Namespace hashed with the ActiveCaptain id; never change it (ids would change). */
+const ID_NAMESPACE = 'signalk-activecaptain-structured:poi:'
 
-/** `ac-123` → `123`; anything else → undefined. */
-export function acIdFromWaypointId(id: string): string | undefined {
-  const m = /^ac-(\d{1,20})$/.exec(id)
-  return m ? m[1] : undefined
+/** Signal K's id pattern for resource `href`s (notes, course, route points). */
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+/**
+ * The waypoint id of an ActiveCaptain point: a UUID v4-shaped hash of the
+ * ActiveCaptain id. The same point gets the same id on every server, after
+ * every restart and reinstall. Signal K only accepts UUID v4 ids in `href`s,
+ * so this is v4-shaped (version 4, variant 10xx) rather than a real v5.
+ */
+export function waypointId(acId: string | number): string {
+  const b = createHash('sha256').update(`${ID_NAMESPACE}${acId}`).digest().subarray(0, 16)
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = b.toString('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
 export function acUrl(acId: string | number): string {

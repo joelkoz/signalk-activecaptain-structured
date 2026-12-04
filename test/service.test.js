@@ -9,6 +9,7 @@ const { RateLimiter } = require('../plugin/engine/rate')
 const { AcNetworkError } = require('../plugin/ac/client')
 const { defaultSettings } = require('../plugin/settings')
 const rec = require('./fixtures/records')
+const { waypointId: id } = require('../plugin/ac/mapping')
 
 /** A fake ActiveCaptain world: id → record. */
 function fakeAc(records) {
@@ -78,11 +79,11 @@ test('a viewed area lists its cells, fetches details and pushes deltas', async (
   await until(() => deltas.length >= 3)
   await new Promise((r) => setTimeout(r, 1100)) // coalescer flush
   const ids = deltas.map((d) => d.path).sort()
-  assert.deepEqual(ids, ['resources.waypoints.ac-7', 'resources.waypoints.ac-900001', 'resources.waypoints.ac-900002'])
-  const wp = deltas.find((d) => d.path.endsWith('ac-900001')).value
+  assert.deepEqual(ids, ['7', '900001', '900002'].map((n) => `resources.waypoints.${id(n)}`).sort())
+  const wp = deltas.find((d) => d.path.endsWith(id('900001'))).value
   assert.equal(wp.type, 'actcapt:marina')
   const listed = svc.listWaypoints(HERE)
-  assert.deepEqual(Object.keys(listed).sort(), ['ac-7', 'ac-900001', 'ac-900002'])
+  assert.deepEqual(Object.keys(listed).sort(), ['7', '900001', '900002'].map(id).sort())
   assert.equal(client.lists.length, 1, 'one cell listed')
   // Listed within 24 h: viewing again does not relist.
   svc.listWaypoints({ position: [-76.4, 38.6], distance: 20000 })
@@ -98,7 +99,7 @@ test('types switched off are neither fetched nor served', async () => {
   await until(() => svc.status().complete === 1)
   await new Promise((r) => setTimeout(r, 50))
   assert.deepEqual(client.details, ['900001'])
-  assert.deepEqual(Object.keys(svc.listWaypoints(HERE)), ['ac-900001'])
+  assert.deepEqual(Object.keys(svc.listWaypoints(HERE)), [id('900001')])
   assert.deepEqual(Object.keys(svc.templates()), ['waypoints:actcapt:marina'])
   await svc.stop()
 })
@@ -112,7 +113,7 @@ test('serve switches apply live in recently answered areas', async () => {
   deltas.length = 0
   svc.updateSettings({ ...svc.getSettings(), servedTypes: ['Bridge'] })
   await new Promise((r) => setTimeout(r, 1100))
-  assert.deepEqual(deltas, [{ path: 'resources.waypoints.ac-900001', value: null }])
+  assert.deepEqual(deltas, [{ path: `resources.waypoints.${id('900001')}`, value: null }])
   deltas.length = 0
   svc.updateSettings({ ...svc.getSettings(), servedTypes: ['Marina', 'Bridge'] })
   await new Promise((r) => setTimeout(r, 1100))
@@ -131,7 +132,7 @@ test('curation changes templates and waypoints, without deltas', async () => {
   svc.updateSettings({ ...svc.getSettings(), fields: { Marina: ['fuelDiesel'] } })
   const tpl = svc.templates()['waypoints:actcapt:marina']
   assert.deepEqual(Object.keys(tpl.schema.properties), ['fuelDiesel'])
-  const wp = svc.listWaypoints(HERE)['ac-900001']
+  const wp = svc.listWaypoints(HERE)[id('900001')]
   assert.deepEqual(wp.feature.properties, { skIcon: 'marina', readOnly: true, fuelDiesel: 'Yes' })
   await new Promise((r) => setTimeout(r, 1100))
   assert.equal(deltas.length, 0)
@@ -145,7 +146,7 @@ test('a point gone from the list is deleted with a null delta', async () => {
   await until(() => svc.status().complete === 2)
   world.delete('900002')
   svc.refreshCell('38_-77')
-  await until(() => deltas.some((d) => d.path.endsWith('ac-900002') && d.value === null))
+  await until(() => deltas.some((d) => d.path.endsWith(id('900002')) && d.value === null))
   assert.equal(svc.status().complete, 1)
   await svc.stop()
 })
@@ -169,7 +170,7 @@ test('offline: stored points still serve and status says offline', async () => {
   svc.listWaypoints({ position: [10.5, 45.5], distance: 20000 })
   await until(() => svc.status().online === false)
   assert.ok(svc.status().offlineSince)
-  assert.deepEqual(Object.keys(svc.listWaypoints(HERE)), ['ac-900001'])
+  assert.deepEqual(Object.keys(svc.listWaypoints(HERE)), [id('900001')])
   assert.equal(await svc.engine.fetchNow('55'), false, 'P0 does not wait while offline')
   await svc.stop()
 })
@@ -214,7 +215,7 @@ test('pre-fetched points far from any viewed area send no deltas', async () => {
   await new Promise((r) => setTimeout(r, 1100))
   assert.deepEqual(deltas, [], 'nobody is looking at cell 10_20')
   svc.listWaypoints(HERE)
-  await until(() => deltas.some((d) => d.path.endsWith('ac-900001')))
+  await until(() => deltas.some((d) => d.path.endsWith(id('900001'))))
   await svc.stop()
 })
 
@@ -256,7 +257,7 @@ test('removals outside viewed areas send no null delta', async () => {
   svc.refreshCell('38_-77')
   await until(() => svc.status().complete === 0)
   await new Promise((r) => setTimeout(r, 1100))
-  assert.deepEqual(deltas, [{ path: 'resources.waypoints.ac-900001', value: null }])
+  assert.deepEqual(deltas, [{ path: `resources.waypoints.${id('900001')}`, value: null }])
   await svc.stop()
 })
 
@@ -277,5 +278,25 @@ test('status and the engine report the cell being listed and points found so far
   assert.equal(svc.status().queue.total, 0, 'the running list is not in the queue')
   release()
   await until(() => svc.status().listing === null && svc.status().complete === 1)
+  await svc.stop()
+})
+
+test('the waypoints provider finds points by their UUID, fetching listed ones on demand', async () => {
+  const { waypointsProvider } = require('../plugin/providers')
+  const { svc, store } = makeService([rec.marina(), rec.lock()])
+  const errors = []
+  const p = waypointsProvider(() => svc, (m) => errors.push(m))
+  svc.start()
+  svc.listWaypoints(HERE)
+  await until(() => svc.status().complete >= 1)
+  const wp = await p.getResource(id('900001'))
+  assert.equal(wp.type, 'actcapt:marina')
+  // Listed but not yet complete: a P0 fetch, then served.
+  const lock = rec.lock().pointOfInterest
+  store.indexCell('9_9', [{ id: String(lock.id), name: lock.name, rating: 0, reviewCount: 0, lat: 9.5, lon: 9.5, poiType: 'Lock' }], Date.now())
+  assert.equal((await p.getResource(id(String(lock.id)))).type, 'actcapt:lock')
+  // Another provider's waypoint: not found, quietly.
+  await assert.rejects(p.getResource('9f0b2a4e-0000-4000-8000-000000000000'), /not found/)
+  assert.deepEqual(errors, [])
   await svc.stop()
 })
