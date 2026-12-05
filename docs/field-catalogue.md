@@ -8,7 +8,8 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 - **Kind**: `Yes/No/Nearby` is a string enum and `Unknown` is absent. `length`
   and `depth` are numbers in metres with `x-sk-category`.
 - **Status**: `root` maps to a root waypoint member; `default`/`optional` are
-  curatable fields; `excluded` is never served.
+  curatable fields (`default` when some template switches it on, else
+  `optional`); `excluded` is never served.
 - **Default on for**: the POI types whose template has the field switched on
   out of the box. Wherever else the field occurs it is optional (off, but the
   user can switch it on).
@@ -82,7 +83,7 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | Key | Title | AC source | Kind | Unit category | Status | Default on for | Found in | Note |
 |---|---|---|---|---|---|---|---|---|
 | `dockTransientSlips` | Transient slips | `dockage.transient` | integer |  | default | Marina | Marina |  |
-| `dockTotalSlips` | Total slips | `dockage.total` | integer |  | optional | — | Business, Marina |  |
+| `dockTotalSlips` | Total slips | `dockage.total` | integer |  | default | Marina | Business, Marina |  |
 | `dockMaxLoa` | Max LOA | `dockage.loaMax` | length | length | default | Marina | Business, Marina |  |
 | `dockMaxBeam` | Max beam | `dockage.beamMax` | length | length | default | Marina | Business, Marina |  |
 | `dockPrice` | Transient price | `dockage.price` | price |  | default | Marina | Marina | Number; meaning set by pricing option |
@@ -105,9 +106,9 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | `dockConcrete` | Concrete docks | `dockage.concreteDock` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
 | `dockWood` | Wood docks | `dockage.woodDock` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
 | `dockOther` | Other docks | `dockage.otherDock` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
-| `dockSecureAccess` | Secure access | `dockage.secureAccess` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
-| `dockSecurityPatrol` | Security patrol | `dockage.securityPatrol` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
-| `dockAccessible` | Disability access | `dockage.disabilityAccess` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
+| `dockSecureAccess` | Secure access | `dockage.secureAccess` | Yes/No/Nearby |  | default | Marina | Business, Marina |  |
+| `dockSecurityPatrol` | Security patrol | `dockage.securityPatrol` | Yes/No/Nearby |  | default | Marina | Business, Marina |  |
+| `dockAccessible` | Disability access | `dockage.disabilityAccess` | Yes/No/Nearby |  | default | Marina | Business, Marina |  |
 | `dockCableTv` | Cable TV | `dockage.cableTv` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
 | `dockPhoneHookup` | Phone hookup | `dockage.phoneHookup` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
 | `dockNotes` | Dockage notes | `dockage.notes` | notes |  | default | Marina | Marina |  |
@@ -119,7 +120,7 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 |---|---|---|---|---|---|---|---|---|
 | `mooringAvailable` | Moorings available | `mooring.hasMoorings` | Yes/No/Nearby |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringTransient` | Transient moorings | `mooring.transient` | integer |  | default | Marina, Anchorage | Anchorage, Marina |  |
-| `mooringTotal` | Total moorings | `mooring.total` | integer |  | optional | — | Anchorage, Marina |  |
+| `mooringTotal` | Total moorings | `mooring.total` | integer |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringPrice` | Mooring price | `mooring.price` | price |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringPricing` | Pricing option | `mooring.pricingOption` | enum |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringCurrency` | Currency | `mooring.currency` | text |  | default | Marina, Anchorage | Anchorage, Marina |  |
@@ -127,7 +128,7 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | `mooringFree` | Free moorings | `mooring.isFree` | boolean |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringDinghyDock` | Dinghy dock | `mooring.dinghy` | Yes/No/Nearby |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringLaunch` | Launch service | `mooring.launch` | Yes/No/Nearby |  | default | Marina, Anchorage | Anchorage, Marina |  |
-| `mooringLiveaboard` | Liveaboards allowed | `mooring.liveaboard` | Yes/No/Nearby |  | optional | — | Anchorage, Marina |  |
+| `mooringLiveaboard` | Liveaboards allowed | `mooring.liveaboard` | Yes/No/Nearby |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `mooringNotes` | Mooring notes | `mooring.notes` | notes |  | default | Marina, Anchorage | Anchorage, Marina |  |
 | `` |  | `mooring.distanceUnit` | unit |  | excluded | — | Anchorage, Marina | Consumed by unit conversion |
 
@@ -146,7 +147,7 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | `amenCourtesyCar` | Courtesy car | `amenity.courtesyCar` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
 | `amenTransport` | Transportation | `amenity.transportation` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
 | `amenLodging` | Lodging | `amenity.lodging` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
-| `amenBar` | Bar | `amenity.bar` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
+| `amenBar` | Bar | `amenity.bar` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
 | `amenBoatRamp` | Boat ramp | `amenity.boatRamp` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
 | `amenCellReception` | Cell reception | `amenity.cellReception` | Yes/No/Nearby |  | optional | — | Anchorage, Business, Marina |  |
 | `amenNotes` | Amenity notes | `amenity.notes` | notes |  | default | Marina, Anchorage, Business | Anchorage, Business, Marina |  |
@@ -159,50 +160,50 @@ referenced by `REQUIREMENTS.md` §4.2; the plugin's field table is built from it
 | `shopIce` | Ice | `retail.ice` | Yes/No/Nearby |  | default | Marina | Marina |  |
 | `shopChandlery` | Chandlery | `retail.marineRetail` | Yes/No/Nearby |  | default | Marina | Marina |  |
 | `shopHardware` | Hardware | `retail.hardware` | Yes/No/Nearby |  | optional | — | Marina |  |
-| `shopFishing` | Fishing supplies | `retail.fishingSupplies` | Yes/No/Nearby |  | optional | — | Marina |  |
+| `shopFishing` | Fishing supplies | `retail.fishingSupplies` | Yes/No/Nearby |  | default | Marina | Marina |  |
 | `shopNotes` | Retail notes | `retail.notes` | notes |  | optional | — | Marina |  |
 
 ## Services
 
 | Key | Title | AC source | Kind | Unit category | Status | Default on for | Found in | Note |
 |---|---|---|---|---|---|---|---|---|
-| `svcPumpOut` | Pump-out | `services.pumpOut` | Yes/No/Nearby |  | default | Marina, Anchorage, Business | Anchorage, Business, Marina |  |
+| `svcPumpOut` | Pump-out | `services.pumpOut` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
 | `svcHaulOut` | Haul-out | `services.haulOut` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
 | `svcRepair` | Repairs | `services.repair` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
 | `svcMechanical` | Mechanical | `services.mechanical` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
 | `svcDieselEngines` | Diesel engine repair | `services.repairDieselEngines` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
-| `svcGasEngines` | Gasoline engine repair | `services.repairGasEngines` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcElectronics` | Electronics | `services.electronics` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcTowing` | Towing | `services.towing` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcSalvage` | Rescue and salvage | `services.rescueAndSalvage` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcStorage` | Storage | `services.storage` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcSailsRigging` | Sails and rigging | `services.sailsAndRigging` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcBottomPaint` | Bottom painting | `services.bottomPainting` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcFiberglass` | Fiberglass | `services.fiberglass` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcWelding` | Welding | `services.welding` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcPropeller` | Propeller repair | `services.propellerRepair` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcPlumbing` | Plumbing | `services.plumbing` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcHvac` | Marine HVAC | `services.marineHvac` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcCanvas` | Canvas and upholstery | `services.canvasAndUpholstery` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcCarpentry` | Carpentry | `services.carpentry` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcPaint` | Paint | `services.paint` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcWashWax` | Wash and wax | `services.washAndWax` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcSurveyors` | Surveyors | `services.surveyors` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcBrokers` | Boat brokers | `services.boatBrokers` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcCharter` | Charter | `services.charter` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcWaterTaxi` | Water taxi | `services.waterTaxi` | Yes/No/Nearby |  | optional | Business | Anchorage, Business, Marina |  |
-| `svcNotes` | Service notes | `services.notes` | notes |  | default | Marina, Anchorage, Business | Anchorage, Business, Marina |  |
+| `svcGasEngines` | Gasoline engine repair | `services.repairGasEngines` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
+| `svcElectronics` | Electronics | `services.electronics` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
+| `svcTowing` | Towing | `services.towing` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcSalvage` | Rescue and salvage | `services.rescueAndSalvage` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcStorage` | Storage | `services.storage` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcSailsRigging` | Sails and rigging | `services.sailsAndRigging` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcBottomPaint` | Bottom painting | `services.bottomPainting` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcFiberglass` | Fiberglass | `services.fiberglass` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcWelding` | Welding | `services.welding` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcPropeller` | Propeller repair | `services.propellerRepair` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcPlumbing` | Plumbing | `services.plumbing` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcHvac` | Marine HVAC | `services.marineHvac` | Yes/No/Nearby |  | default | Marina, Business | Anchorage, Business, Marina |  |
+| `svcCanvas` | Canvas and upholstery | `services.canvasAndUpholstery` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcCarpentry` | Carpentry | `services.carpentry` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcPaint` | Paint | `services.paint` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcWashWax` | Wash and wax | `services.washAndWax` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcSurveyors` | Surveyors | `services.surveyors` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcBrokers` | Boat brokers | `services.boatBrokers` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcCharter` | Charter | `services.charter` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcWaterTaxi` | Water taxi | `services.waterTaxi` | Yes/No/Nearby |  | default | Business | Anchorage, Business, Marina |  |
+| `svcNotes` | Service notes | `services.notes` | notes |  | default | Marina, Business | Anchorage, Business, Marina |  |
 
 ## Business
 
 | Key | Title | AC source | Kind | Unit category | Status | Default on for | Found in | Note |
 |---|---|---|---|---|---|---|---|---|
-| `bizSeasonal` | Seasonal | `business.seasonal` | Yes/No/Nearby |  | default | Marina, Business | Business, Marina |  |
-| `bizCards` | Cards accepted | `business.credit` | Yes/No/Nearby |  | default | Marina, Business | Business, Marina |  |
-| `bizCash` | Cash accepted | `business.cash` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
+| `bizSeasonal` | Seasonal | `business.seasonal` | Yes/No/Nearby |  | default | Business | Business, Marina |  |
+| `bizCards` | Cards accepted | `business.credit` | Yes/No/Nearby |  | default | Business | Business, Marina |  |
+| `bizCash` | Cash accepted | `business.cash` | Yes/No/Nearby |  | default | Business | Business, Marina |  |
 | `bizCheques` | Cheques accepted | `business.check` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
-| `bizPublic` | Open to the public | `business.public` | Yes/No/Nearby |  | optional | — | Business, Marina |  |
-| `bizNotes` | Business notes | `business.notes` | notes |  | optional | — | Business, Marina |  |
+| `bizPublic` | Open to the public | `business.public` | Yes/No/Nearby |  | default | Business | Business, Marina |  |
+| `bizNotes` | Business notes | `business.notes` | notes |  | default | Business | Business, Marina |  |
 
 ## Featured review
 

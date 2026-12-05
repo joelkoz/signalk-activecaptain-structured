@@ -220,8 +220,8 @@ schema does.
   view nests sections more than 4 deep with every field on; renderers may
   cap nesting (the reference renderer at 64), and a test holds every view to
   8 or less.
-- Size: with the default fields the views add about 31 KB to the templates
-  list (3.5 KB gzipped); with every field, 63 KB (6 KB gzipped).
+- Size: with the default fields the views add about 34 KB to the templates
+  list (4 KB gzipped); with every field, 63 KB (6 KB gzipped).
 
 ## 5. The engine
 
@@ -679,9 +679,10 @@ the R*Tree table on each), and scans for internal or deprecated server APIs.
   deferred to SignalK/freeboard-sk#1429 / the query proxy.
 - **Live updates:** serve switches live, curation on reload (§5.3).
 - **Template picker:** emit `userCreatable: false` (§4.1) and propose it.
-- **Defaults:** the field catalogue's per-template defaults and summaries are the
-  starting point; review them in the built web app against real stored data
-  before the first npm release.
+- **Defaults:** the field catalogue's per-template defaults. The maintainer
+  reviewed them in the built web app against real stored data on 2026-12-05,
+  before the first npm release, and adjusted Marina, Anchorage and Business;
+  the other templates kept the catalogue's choice.
 
 - **Node floor:** `>=24`, the Signal K community baseline (§2). The store's
   rtree fallback (§5.1) covers platforms whose Node build lacks R*Tree.

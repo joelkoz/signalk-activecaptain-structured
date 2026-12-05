@@ -155,6 +155,7 @@ test('fields.ts matches docs/field-catalogue.md', () => {
     const status = c[5].trim()
     if (status !== 'default' && status !== 'optional') continue
     const list = (s) => (s.trim() === '—' ? [] : s.split(',').map((x) => x.trim()))
+    assert.equal(status, list(c[6]).length ? 'default' : 'optional', `${mm[1]} status follows "Default on for"`)
     rows.set(mm[1], {
       source: c[2].replace(/`/g, '').trim(),
       kind: KIND[c[3].trim()],
