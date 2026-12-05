@@ -11,13 +11,23 @@ Adds Garmin ActiveCaptain Points of Interest (POIs) to your Signal K chart plott
 
 This plugin replaces previous ActiveCaptain plugins such as `signalk-activecaptain-resources`, which show the same points as **notes**. Remove or disable it, or every point appears twice.
 
+Structured waypoints and their templates follow the Signal K *Structured
+Resources* proposal,
+[SignalK/signalk-server#3407](https://github.com/SignalK/signalk-server/issues/3407).
+
 ## Requirements
 
 - Signal K server 2.31 or later recommended (so users with read/write access,
   not just admins, can change the settings). Node.js 24 or later.
-- [Freeboard-SK](https://github.com/SignalK/freeboard-sk) with structured
-  waypoint template support (v3.6 or later). Older chart plotters that only show notes will not show the data fields.
+- [Freeboard-SK](https://github.com/SignalK/freeboard-sk) 3.6 or later, or
+  another chart plotter that understands waypoint templates, to see the
+  structured fields. Older chart plotters do not show them.
 - An internet connection to fetch points. Stored points work without one.
+
+## Installing
+
+Install **ActiveCaptain - Structured Waypoints** from the App Store in the
+Signal K admin UI, then restart the server.
 
 ## Using it
 
@@ -25,7 +35,7 @@ The plugin is enabled when you install it. Configure it using the included web a
 
 **In Freeboard-SK**, press the **ActiveCaptain** button on the chart toolbar:
 
-![The ActiveCaptain panel in Freeboard-SK, with marinas, anchorages and bridges switched on](./docs/screenshots/1_activecaptain.jpg)
+![The ActiveCaptain panel in Freeboard-SK, with marinas, anchorages and bridges switched on](https://raw.githubusercontent.com/joelkoz/signalk-activecaptain-structured/main/docs/screenshots/1_activecaptain.jpg)
 
 - see whether the plugin is online and how much is still being fetched;
 - switch each kind of point on or off (for every device on this server);
@@ -38,7 +48,7 @@ hide them there as usual.
 **The ActiveCaptain web app** (Webapps → ActiveCaptain - Structured Waypoints, or
 from the panel) has two tabs:
 
-![Pre-fetch areas: selected 1° squares over South Florida, each a numbered block](./docs/screenshots/2_activecaptain.jpg)
+![Pre-fetch areas: selected 1° squares over South Florida, each a numbered block](https://raw.githubusercontent.com/joelkoz/signalk-activecaptain-structured/main/docs/screenshots/2_activecaptain.jpg)
 
 - **Pre-fetch areas**: a 1° grid over a map. Click squares (or tick *Drag to
   select* and drag across them) to fetch them in full and keep them up to date.
@@ -47,7 +57,7 @@ from the panel) has two tabs:
   You can also set how fast points are fetched, when they are refreshed, and
   how much disk the store may use.
 
-![Fields to include for the Marina template, grouped into sections with their own switches](./docs/screenshots/3_activecaptain.jpg)
+![Fields to include for the Marina template, grouped into sections with their own switches](https://raw.githubusercontent.com/joelkoz/signalk-activecaptain-structured/main/docs/screenshots/3_activecaptain.jpg)
 
 - **Fields to include**: pick a template (Marina, Anchorage, …) and tick the
   fields its points should carry. Changes in a section take effect when you
