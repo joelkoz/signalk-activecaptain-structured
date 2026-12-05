@@ -255,11 +255,11 @@ in the next cell, so the next list of that cell finds it.
 
 Only `complete` rows are ever served (decision: complete or absent).
 
-No build migrates another build's store: the store is a cache, and nothing has
-been released. On open, a store file whose `meta` schema differs from the
-code's, that has no `meta`, or whose header or schema cannot be read (not a
-database, a malformed file, a `meta` of another shape) is deleted, logged via
-`app.debug` with the reason, and created again empty. Any other open error
+The store is a cache, so a schema change upgrades it by wiping it (§14): no
+build converts another build's store. On open, a store file whose `meta`
+schema differs from the code's, that has no `meta`, or whose header or schema
+cannot be read (not a database, a malformed file, a `meta` of another shape)
+is deleted, logged via `app.debug` with the reason, and created again empty. Any other open error
 (busy, locked, read-only, I/O) is thrown and never causes a deletion. The
 pre-fetch selection lives in settings, so selected cells are listed and
 fetched again by themselves; viewed areas refill when viewed.
@@ -649,9 +649,19 @@ the R*Tree table on each), and scans for internal or deprecated server APIs.
 - Standalone `AGENTS.md`, `REQUIREMENTS.md`, `CLAUDE.md` (`@AGENTS.md`), user
   README with screenshots, `CHANGELOG.md`, MIT `LICENSE`, `signalk.appIcon`
   as a committed source PNG ≥128×128 whitelisted in `files`.
-- CI: the SK reusable `plugin-ci` workflow; release on `v*` tags; build
-  scripts log to stderr, because the registry's pack check parses stdout. Aim
-  for a Signal K plugin registry score of 100 from the first release.
+- CI: the SK reusable `plugin-ci` workflow; build scripts log to stderr,
+  because the registry's pack check parses stdout. Aim for a Signal K plugin
+  registry score of 100.
+- Publishing: no publish workflow and no npm token in CI. The maintainer
+  publishes to npm by hand (with 2FA) from a clean checkout of a `main` commit
+  that has a passing CI run of its own (the registry's plugin-CI check looks
+  for one on the exact published commit).
+- Upgrades: published since 0.9.0. From then on a change to the store schema,
+  settings or waypoint ids needs an upgrade path from every published
+  version. The store is only a cache, so a deliberate wipe (a
+  `SCHEMA_VERSION` bump, §5.1) is an acceptable upgrade for it, noted in the
+  changelog. Settings are never dropped or reset: the new build reads the old
+  shape. Waypoint ids never change (§6.1).
 
 ## 15. Design decisions (2026-12-03)
 

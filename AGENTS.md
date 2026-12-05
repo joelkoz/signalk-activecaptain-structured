@@ -2,7 +2,7 @@
 
 Before changing or debugging this repository, read in this order:
 
-1. `README.md` — end-user documentation (once it exists). Keep it user-facing;
+1. `README.md` — end-user documentation. Keep it user-facing;
    developer material belongs here and in `REQUIREMENTS.md`.
 2. `REQUIREMENTS.md` — the authoritative implementation spec and test plan:
    data source, templates, store, fetch engine, provider query semantics,
@@ -97,11 +97,15 @@ runs it. Run it sparingly.
   id into a UUID v4-shaped id (Signal K `href`s accept nothing else). Never
   change its namespace or derivation: saved notes, routes and destinations
   would lose their waypoints. A test pins one value.
-- **No migrations before the first npm release.** A store written under
-  another schema is deleted on open and refills (it is a cache). Bump
-  `SCHEMA_VERSION` in `store.ts` whenever the store's tables change. Write no
-  code that upgrades older stores, settings or ids until the plugin is
-  published.
+- **Published since 0.9.0: every change upgrades what users already have.**
+  A change to the store schema, `settings.json` or waypoint ids needs an
+  upgrade path from every published version. The store is a cache, so a
+  deliberate wipe is an acceptable upgrade for it: bump `SCHEMA_VERSION` in
+  `store.ts` whenever its tables change, and a store of another schema is
+  deleted on open and refills. Say so in the changelog, because the user's
+  viewed areas must be fetched again. Settings are user choices: never drop
+  or reset them; read the old shape and write the new one. Ids never change
+  (`waypointId()` is frozen, above).
 - **One network module.** Only `src/ac/client.ts` talks to ActiveCaptain. It
   sends an honest `User-Agent`, obeys the token bucket, and backs off on 429
   and 5xx.
@@ -134,7 +138,12 @@ runs it. Run it sparingly.
   content.
 - **Docs stay standalone.** Cite specs by their public home (issue or repo),
   never by a path on a developer's machine.
-- **No version bumps in contributor PRs.** Releases are cut from `v*` tags.
+- **No version bumps in contributor changes.** There is no publish workflow
+  and no npm token in CI: the maintainer bumps the version, adds the
+  `CHANGELOG.md` entry, and publishes to npm by hand (with 2FA) from a clean
+  checkout of a `main` commit whose CI run passed. Publish only a commit that
+  has its own CI run: the App Store registry's plugin-CI check looks for one
+  on the exact published commit.
 
 ## One change, one worktree, one session
 
