@@ -101,9 +101,10 @@ const SQLITE_ERROR = 1
 
 /**
  * Deletes a store file written under another schema, or one whose header or
- * schema cannot be read, so it refills from ActiveCaptain. The plugin is unreleased:
- * stores are caches, and no build migrates another build's store. Any other
- * error (busy, locked, I/O) is thrown, so a good store is never deleted.
+ * schema cannot be read, so it refills from ActiveCaptain. This also deletes
+ * `poi_id`, which is not a cache: a change that bumps SCHEMA_VERSION must carry
+ * its rows over (AGENTS.md, engineering rules). Any other error (busy, locked,
+ * I/O) is thrown, so a good store is never deleted.
  */
 function discardOutdatedStore(path: string, log?: (msg: string) => void): void {
   if (path === ':memory:' || !existsSync(path)) return

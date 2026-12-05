@@ -255,8 +255,8 @@ in the next cell, so the next list of that cell finds it.
 
 Only `complete` rows are ever served (decision: complete or absent).
 
-The store is a cache, so a schema change upgrades it by wiping it (§14): no
-build converts another build's store. On open, a store file whose `meta`
+The point data is a cache, so a schema change may upgrade it by wiping it
+(§14); `poi_id` is not, and a schema change must carry it over. On open, a store file whose `meta`
 schema differs from the code's, that has no `meta`, or whose header or schema
 cannot be read (not a database, a malformed file, a `meta` of another shape)
 is deleted, logged via `app.debug` with the reason, and created again empty. Any other open error
@@ -658,10 +658,18 @@ the R*Tree table on each), and scans for internal or deprecated server APIs.
   for one on the exact published commit).
 - Upgrades: published since 0.9.0. From then on a change to the store schema,
   settings or waypoint ids needs an upgrade path from every published
-  version. The store is only a cache, so a deliberate wipe (a
-  `SCHEMA_VERSION` bump, §5.1) is an acceptable upgrade for it, noted in the
-  changelog. Settings are never dropped or reset: the new build reads the old
-  shape. Waypoint ids never change (§6.1).
+  version. The point data (`poi`, `poi_rtree`, `cell`) is a cache, so a
+  deliberate wipe (a `SCHEMA_VERSION` bump, §5.1) is an acceptable upgrade
+  for it, noted in the changelog with advice to upgrade while online.
+  `poi_id` is not a cache: it maps waypoint UUIDs back to ActiveCaptain ids
+  for saved routes, notes and destinations, so a schema change carries its
+  rows into the new store (today a bump deletes the whole file). Settings are
+  never dropped or reset: `loadSettings` rejects the whole file on any
+  validation failure, so a change that narrows validation first makes
+  loading tolerant, and new keys are optional. Waypoint ids never change
+  (§6.1).
+- Changelog: the App Store shows GitHub Releases when the repo has any, else
+  `CHANGELOG.md`; a GitHub Release, if cut, carries the `CHANGELOG.md` entry.
 
 ## 15. Design decisions (2026-12-03)
 

@@ -99,13 +99,27 @@ runs it. Run it sparingly.
   would lose their waypoints. A test pins one value.
 - **Published since 0.9.0: every change upgrades what users already have.**
   A change to the store schema, `settings.json` or waypoint ids needs an
-  upgrade path from every published version. The store is a cache, so a
-  deliberate wipe is an acceptable upgrade for it: bump `SCHEMA_VERSION` in
-  `store.ts` whenever its tables change, and a store of another schema is
-  deleted on open and refills. Say so in the changelog, because the user's
-  viewed areas must be fetched again. Settings are user choices: never drop
-  or reset them; read the old shape and write the new one. Ids never change
-  (`waypointId()` is frozen, above).
+  upgrade path from every published version.
+  - **Store:** the point data (`poi`, `poi_rtree`, `cell`) is a cache, so a
+    deliberate wipe is an acceptable upgrade for it. Bump `SCHEMA_VERSION`
+    in `store.ts` whenever the tables change; a store of another schema is
+    deleted on open and refills. Say so in the changelog, and tell users to
+    upgrade while online: viewed and pre-fetched points are all fetched again.
+  - **`poi_id` is not cache.** It is the only way back from a waypoint UUID
+    to its ActiveCaptain id (`waypointId()` is one-way), and saved routes,
+    notes and destinations resolve through it. Today a `SCHEMA_VERSION` bump
+    deletes the whole file, `poi_id` included, so the next change that bumps
+    it must first carry the `poi_id` rows into the new store.
+  - **Settings** are user choices: never drop or reset them. `loadSettings`
+    rejects the whole file when any part fails `validateSettings` (an unknown
+    key, a field key or POI type that no longer exists, a number outside
+    `LIMITS`) and falls back to the defaults, which the next save writes over
+    the user's file. A change that narrows validation must first make loading
+    tolerant (drop unknown field keys and types, clamp numbers), and a new
+    key must be optional. `fields[t]` lists the switched-on fields, so a field
+    added later stays off for types the user already customised: decide that
+    on purpose.
+  - **Ids never change** (`waypointId()` is frozen, above).
 - **One network module.** Only `src/ac/client.ts` talks to ActiveCaptain. It
   sends an honest `User-Agent`, obeys the token bucket, and backs off on 429
   and 5xx.
@@ -143,7 +157,10 @@ runs it. Run it sparingly.
   `CHANGELOG.md` entry, and publishes to npm by hand (with 2FA) from a clean
   checkout of a `main` commit whose CI run passed. Publish only a commit that
   has its own CI run: the App Store registry's plugin-CI check looks for one
-  on the exact published commit.
+  on the exact published commit. The App Store's Changelog tab shows GitHub
+  Releases when the repo has any, and `CHANGELOG.md` otherwise: if you cut a
+  GitHub Release, use the `CHANGELOG.md` entry as its body, not
+  auto-generated notes.
 
 ## One change, one worktree, one session
 

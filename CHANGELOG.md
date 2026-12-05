@@ -10,7 +10,8 @@ appears twice.
   businesses, bridges, hazards, inlets, boat ramps, ferries, dams and locks
   appear in your waypoint list, each kind with its own template. A marina shows
   its fuel, dockage, depths, VHF channel and more as proper fields you can
-  search and filter by, and every point links to its ActiveCaptain page.
+  search and filter by, and by default each point links to its ActiveCaptain
+  page.
 - **Works offshore.** Points are stored on your Signal K server. Areas you view
   in the chart plotter are fetched automatically, and you can pick 1° squares
   to pre-fetch and keep up to date before a trip.
