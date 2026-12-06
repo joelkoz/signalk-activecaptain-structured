@@ -2,13 +2,26 @@
 // plotterExtensions manifest.
 
 import { UUID_RE, poiTypeFromTemplateKey, buildTemplate } from '../ac/mapping'
-import { QueryError, type Service } from '../service'
+import { NoAreaQueryError, QueryError, type Service } from '../service'
 
 export interface ProviderMethods {
   listResources(query: Record<string, unknown>): Promise<Record<string, unknown>>
   getResource(id: string, property?: string): Promise<object>
   setResource(id: string, value: Record<string, unknown>): Promise<void>
   deleteResource(id: string): Promise<void>
+}
+
+// The server prints a provider's rejection with console.error, so the
+// deliberate refusal of a query with no area is worded for the boater reading
+// the server log, and carries no stack frames.
+export const NO_AREA_REFUSAL =
+  'signalk-activecaptain-structured: declined a waypoint list with no map area. ' +
+  'This is normal (Freeboard-SK asks this when it loads); nothing is wrong.'
+
+function noAreaRefusal(): Error {
+  const e = new Error(NO_AREA_REFUSAL)
+  e.stack = NO_AREA_REFUSAL
+  return e
 }
 
 const readOnly = (what: string) => async () => {
@@ -28,6 +41,7 @@ export function waypointsProvider(
       } catch (e) {
         // A query without geo must reject: the server drops this provider
         // from merged lists and Freeboard treats the source as large.
+        if (e instanceof NoAreaQueryError) throw noAreaRefusal()
         if (e instanceof QueryError) throw new Error(e.message)
         error(`listResources failed: ${(e as Error).message}`)
         return {}

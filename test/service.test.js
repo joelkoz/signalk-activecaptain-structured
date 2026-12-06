@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { Service, QueryError, parsePosition, parseBbox } = require('../plugin/service')
+const { Service, QueryError, NoAreaQueryError, parsePosition, parseBbox } = require('../plugin/service')
 const { Store } = require('../plugin/store/store')
 const { RateLimiter } = require('../plugin/engine/rate')
 const { AcNetworkError } = require('../plugin/ac/client')
@@ -177,10 +177,12 @@ test('offline: stored points still serve and status says offline', async () => {
 
 test('queries: geo required; the limit-only probe is rejected (Freeboard then loads by area)', async () => {
   const { svc } = makeService([rec.marina()])
-  assert.throws(() => svc.parseQuery({}), QueryError)
-  assert.throws(() => svc.parseQuery({ limit: 501 }), QueryError)
-  assert.throws(() => svc.parseQuery({ position: 'nowhere', distance: 5 }), QueryError)
-  assert.throws(() => svc.parseQuery({ bbox: [1, 2, 3] }), QueryError)
+  assert.throws(() => svc.parseQuery({}), NoAreaQueryError)
+  assert.throws(() => svc.parseQuery({ limit: 501 }), NoAreaQueryError)
+  const notNoArea = (e) => e instanceof QueryError && !(e instanceof NoAreaQueryError)
+  assert.throws(() => svc.parseQuery({ position: '[-76.5,38.5]' }), notNoArea, 'position without distance is malformed')
+  assert.throws(() => svc.parseQuery({ position: 'nowhere', distance: 5 }), notNoArea)
+  assert.throws(() => svc.parseQuery({ bbox: [1, 2, 3] }), notNoArea)
   const q = svc.parseQuery({ position: '[-76.5,38.5]', distance: '500', limit: '3', zoom: 12, href: 'x' })
   assert.deepEqual(q.position, { latitude: 38.5, longitude: -76.5 })
   assert.equal(q.distance, 500)
@@ -279,6 +281,33 @@ test('status and the engine report the cell being listed and points found so far
   release()
   await until(() => svc.status().listing === null && svc.status().complete === 1)
   await svc.stop()
+})
+
+test('the waypoints provider refuses a query with no area as one friendly log line', async () => {
+  const util = require('node:util')
+  const { waypointsProvider, NO_AREA_REFUSAL } = require('../plugin/providers')
+  const { svc } = makeService([rec.marina()])
+  const errors = []
+  const p = waypointsProvider(() => svc, (m) => errors.push(m))
+  for (const query of [{}, { limit: 501 }]) {
+    const err = await p.listResources(query).then(
+      () => assert.fail('a query with no area must reject'),
+      (e) => e
+    )
+    assert.ok(err instanceof Error)
+    assert.equal(err.message, NO_AREA_REFUSAL)
+    assert.match(NO_AREA_REFUSAL, /^signalk-activecaptain-structured: /)
+    // The server logs it with console.error: one line, no stack frames.
+    assert.equal(util.inspect(err), `[${NO_AREA_REFUSAL}]`)
+  }
+  // Malformed geo keeps its plain error, with its stack.
+  for (const query of [{ position: 'nowhere', distance: 5 }, { bbox: [1, 2, 3] }, { position: '[-76.5,38.5]' }]) {
+    const err = await p.listResources(query).then(() => assert.fail('must reject'), (e) => e)
+    assert.notEqual(err.message, NO_AREA_REFUSAL)
+    assert.match(err.stack, /\n\s+at /)
+  }
+  assert.deepEqual(errors, [], 'a refusal is not a provider failure')
+  svc.store.close()
 })
 
 test('the waypoints provider finds points by their UUID, fetching listed ones on demand', async () => {

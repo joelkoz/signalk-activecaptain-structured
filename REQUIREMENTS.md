@@ -412,7 +412,8 @@ waiting on the network.
 | `bbox` | points inside it (antimeridian-crossing boxes split in two); enqueues P1 |
 | either, plus `limit` | nearest-first to `position` (or the bbox centre), cut at `limit` |
 | any geo query | at most 2,000 points, nearest the centre first (projection runs on the event loop) |
-| no geo (with or without `limit`) | rejects with "positioned query required". Freeboard probes with `limit=N+1` and treats a rejection as a large source, so it then queries by area, which is what tells the engine where to fetch. Answering the probe from a store that is still small would make Freeboard load the source once and never query by area. The server drops a rejecting provider from merged lists. |
+| no `position` and no `bbox` (with or without `limit`) | rejects, by design. Freeboard probes with `limit=N+1` and treats a rejection as a large source, so it then queries by area, which is what tells the engine where to fetch. Answering the probe from a store that is still small would make Freeboard load the source once and never query by area. The server drops a rejecting provider from merged lists. The server prints the rejection of a single-provider list with `console.error`, so it is worded for the boater reading the log and has a one-line `stack` with no frames: `signalk-activecaptain-structured: declined a waypoint list with no map area. This is normal (Freeboard-SK asks this when it loads); nothing is wrong.` The client gets only the server's generic 404 "Error retrieving resources!". |
+| `position` without `distance`, or an invalid `position` or `bbox` | rejects with a plain error ("positioned query required …", "invalid position", "invalid bbox"), stack included |
 | any other param (`zoom`, `href`, future `q`) | ignored |
 
 ### 6.3 `getResource(id)`
@@ -602,7 +603,8 @@ will not show these points.
   references; no view nests sections more than 8 deep; no source line but
   the first is section tags and whitespace only.
 - Query: position/distance, bbox (incl. antimeridian), `limit` ordering, probe
-  answer, rejection without geo, served-type filter, never `indexed`.
+  answer, rejection without geo (one friendly log line, no stack frames; malformed
+  geo keeps its plain error), served-type filter, never `indexed`.
   The same query cases run against **both store backends**: `rtree`, and
   `index` forced through an injectable option. Results must be identical. A
   separate test checks that the open-time probe picks `index` when rtree

@@ -41,6 +41,8 @@ export interface ServiceDeps {
 }
 
 export class QueryError extends Error {}
+/** A query with neither a position nor a bbox: refused by design (see parseQuery). */
+export class NoAreaQueryError extends QueryError {}
 
 /** Parses `[lon, lat]`, `"lon,lat"` or `{latitude, longitude}`. */
 export function parsePosition(v: unknown): Position | undefined {
@@ -232,6 +234,7 @@ export class Service {
     // treats a rejection as a large source, so it then asks by area, which is
     // what tells this plugin where to fetch. Answering the probe from a store
     // that is still small would make it load once and never ask again.
+    if (!position && !bbox) throw new NoAreaQueryError('positioned query required (position + distance, or bbox)')
     const geo = (position && distance !== undefined) || bbox
     if (!geo) throw new QueryError('positioned query required (position + distance, or bbox)')
     return q
