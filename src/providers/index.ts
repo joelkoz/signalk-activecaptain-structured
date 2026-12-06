@@ -16,7 +16,8 @@ export interface ProviderMethods {
 // the server log, and carries no stack frames.
 export const NO_AREA_REFUSAL =
   'signalk-activecaptain-structured: declined a waypoint list with no map area. ' +
-  'This is normal (Freeboard-SK asks this when it loads); nothing is wrong.'
+  'This is normal (map apps such as Freeboard-SK ask this when they load or refresh waypoints); ' +
+  'nothing is wrong.'
 
 function noAreaRefusal(): Error {
   const e = new Error(NO_AREA_REFUSAL)

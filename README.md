@@ -73,9 +73,11 @@ from the panel) has two tabs:
 - Points are refreshed when ActiveCaptain shows they changed, and after 90 days
   at the latest.
 - Lengths and depths follow your Unit Preferences.
-- Each time Freeboard-SK opens, the Signal K server log shows this line:
-  `signalk-activecaptain-structured: declined a waypoint list with no map area.
-  This is normal (Freeboard-SK asks this when it loads); nothing is wrong.`
+- Whenever Freeboard-SK loads or refreshes its waypoints, the Signal K server
+  log shows a line like this:
+  `[signalk-activecaptain-structured: declined a waypoint list with no map area.
+  This is normal (map apps such as Freeboard-SK ask this when they load or
+  refresh waypoints); nothing is wrong.]`
   It is expected: the plugin only answers for an area of the map, which is how
   Freeboard-SK then asks for its points.
 - ActiveCaptain's community API has no published terms for third-party apps,

@@ -289,6 +289,7 @@ test('the waypoints provider refuses a query with no area as one friendly log li
   const { svc } = makeService([rec.marina()])
   const errors = []
   const p = waypointsProvider(() => svc, (m) => errors.push(m))
+  assert.match(NO_AREA_REFUSAL, /^signalk-activecaptain-structured: /)
   for (const query of [{}, { limit: 501 }]) {
     const err = await p.listResources(query).then(
       () => assert.fail('a query with no area must reject'),
@@ -296,8 +297,9 @@ test('the waypoints provider refuses a query with no area as one friendly log li
     )
     assert.ok(err instanceof Error)
     assert.equal(err.message, NO_AREA_REFUSAL)
-    assert.match(NO_AREA_REFUSAL, /^signalk-activecaptain-structured: /)
     // The server logs it with console.error: one line, no stack frames.
+    assert.equal(err.stack, NO_AREA_REFUSAL)
+    assert.doesNotMatch(util.inspect(err), /\n|\bat /)
     assert.equal(util.inspect(err), `[${NO_AREA_REFUSAL}]`)
   }
   // Malformed geo keeps its plain error, with its stack.

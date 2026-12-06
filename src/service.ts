@@ -234,7 +234,7 @@ export class Service {
     // treats a rejection as a large source, so it then asks by area, which is
     // what tells this plugin where to fetch. Answering the probe from a store
     // that is still small would make it load once and never ask again.
-    if (!position && !bbox) throw new NoAreaQueryError('positioned query required (position + distance, or bbox)')
+    if (!position && !bbox) throw new NoAreaQueryError('no position or bbox')
     const geo = (position && distance !== undefined) || bbox
     if (!geo) throw new QueryError('positioned query required (position + distance, or bbox)')
     return q
