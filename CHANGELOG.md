@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0
+
+- **Better default fields for marinas, anchorages and businesses.** These
+  kinds of point now carry a reviewed set of fields out of the box (for
+  example a marina's total slips, secure access, security patrol and
+  disability access). If you already picked fields for a kind of point, your
+  choice is kept.
+- **No more alarming stack trace in the server log.** When a chart plotter
+  such as Freeboard-SK asks for waypoints without a map area, the plugin
+  declines, as it always has, and the server log now shows one short line
+  saying this is normal instead of a long error trace.
+
 ## 0.9.0
 
 First release. It replaces `signalk-activecaptain-resources`, which showed
